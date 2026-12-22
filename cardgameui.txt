@@ -1,0 +1,1831 @@
+For your card game, I would recommend building a Python web UI with Streamlit or NiceGUI, while keeping your existing FastAPI microservices as the backend.
+
+Since you already have a microservice architecture, I would avoid putting game logic, statistics calculations, and UI code into one application. Instead, treat the UI as a separate client that communicates with your existing services through HTTP APIs (and WebSockets if you need real-time gameplay).
+
+I'd structure the project around three main areas:
+
+    Game interface – two players, card selection, playing rounds, displaying winners and scores.
+
+    Statistics dashboard – player performance, win rates, card distributions, historical results.
+
+    Application shell – navigation, API communication, session management, and shared UI components.
+
+1. Recommended technology stack
+Streamlit Part 6: Mastering Layouts - DEV Community
+ 
+
+Streamlit
+My recommendation for a quick prototype
+
+Easy Python development, excellent for dashboards, pandas and Matplotlib integration.
+
+Official website · Documentation
+nicegui 파이썬 웹앱 라이브러리. nicegui | by piecode | Medium
+ 
+
+NiceGUI
+
+Better if you want a more traditional interactive web application while writing Python.
+
+Official website · Documentation
+FastAPI 422? 라우팅 순서부터 확인하기 | dontech
+ 
+
+FastAPI
+
+Keep it as your backend API layer. Use HTTP for normal requests and WebSockets for live game updates.
+
+Documentation
+
+My choice would be:
+
+    Streamlit if statistics and rapid development are priorities.
+
+    NiceGUI if the actual card-playing experience and custom UI are priorities.
+
+For your project, NiceGUI is worth considering because a card game benefits from custom layouts, animations, and interactive components. You can still use Matplotlib and Pandas with it.
+2. Suggested architecture
+
+I would keep the UI as an independent service.
+
+Python UI — NiceGUI
+
+Game page · Statistics page · Navigation
+
+HTTP / WebSocket
+
+API Gateway / FastAPI
+
+Game service
+
+Rounds, cards, scores
+
+Player service
+
+Players, profiles
+
+Statistics service
+
+Historical results, metrics
+
+Database
+
+Persistent game data
+
+The important architectural principle:
+
+The UI should not know how the game works internally. It should only know how to communicate with your API.
+
+For example, the UI should call:
+
+    POST /games/{game_id}/play to play a card.
+
+    GET /games/{game_id} to retrieve the current game state.
+
+    GET /players to retrieve players.
+
+    GET /statistics/overview to retrieve overall statistics.
+
+    GET /statistics/players/{player_id} to retrieve individual statistics.
+
+These are proposed API contracts, so adapt them to your existing microservices.
+
+For live updates, you could expose:
+
+WS /games/{game_id}/events
+
+This would allow the UI to update the opponent's move, round result, and score without constantly polling the API.
+3. Project structure
+
+I'd organize the UI repository like this:
+text
+
+cardgame-ui/
+│
+├── app/
+│   ├── main.py
+│   │
+│   ├── pages/
+│   │   ├── game.py
+│   │   ├── statistics.py
+│   │   └── players.py
+│   │
+│   ├── components/
+│   │   ├── card.py
+│   │   ├── scoreboard.py
+│   │   ├── game_history.py
+│   │   └── navigation.py
+│   │
+│   ├── services/
+│   │   ├── api_client.py
+│   │   ├── game_service.py
+│   │   ├── player_service.py
+│   │   └── statistics_service.py
+│   │
+│   ├── models/
+│   │   ├── game.py
+│   │   ├── player.py
+│   │   └── statistics.py
+│   │
+│   ├── analytics/
+│   │   ├── calculations.py
+│   │   └── charts.py
+│   │
+│   └── config.py
+│
+├── tests/
+│   ├── test_api_client.py
+│   ├── test_game_page.py
+│   └── test_statistics.py
+│
+├── requirements.txt
+├── Dockerfile
+├── .env.example
+└── README.md
+
+Responsibilities of each directory
+
+Directory
+	
+
+Responsibility
+
+pages/
+	
+
+Full application pages
+
+components/
+	
+
+Reusable visual elements
+
+services/
+	
+
+Communication with backend services
+
+models/
+	
+
+Pydantic models for API responses
+
+analytics/
+	
+
+Data transformations and chart generation
+
+tests/
+	
+
+UI and integration tests
+
+One thing I'd strongly recommend: don't put API requests directly inside your UI components. Keep them inside services/. This makes it much easier to replace endpoints or change your backend architecture later.
+4. Initial implementation skeleton
+
+Let's assume NiceGUI.
+A. Dependencies
+
+requirements.txt
+text
+
+nicegui
+httpx
+pydantic
+pandas
+matplotlib
+python-dotenv
+
+You can add pytest and pytest-asyncio for testing.
+B. Configuration
+
+app/config.py
+python
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+GAME_SERVICE_URL = os.getenv(
+    "GAME_SERVICE_URL",
+    "http://localhost:8001"
+)
+
+PLAYER_SERVICE_URL = os.getenv(
+    "PLAYER_SERVICE_URL",
+    "http://localhost:8002"
+)
+
+STATISTICS_SERVICE_URL = os.getenv(
+    "STATISTICS_SERVICE_URL",
+    "http://localhost:8003"
+)
+
+C. API client
+
+app/services/api_client.py
+python
+
+import httpx
+
+
+class APIClient:
+
+    def __init__(self, base_url: str):
+        self.base_url = base_url
+
+    async def get(self, endpoint: str):
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=10.0
+        ) as client:
+            response = await client.get(endpoint)
+            response.raise_for_status()
+            return response.json()
+
+    async def post(self, endpoint: str, data: dict):
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=10.0
+        ) as client:
+            response = await client.post(
+                endpoint,
+                json=data
+            )
+            response.raise_for_status()
+            return response.json()
+
+Then you can create service-specific clients.
+
+app/services/game_service.py
+python
+
+from app.services.api_client import APIClient
+from app.config import GAME_SERVICE_URL
+
+client = APIClient(GAME_SERVICE_URL)
+
+
+async def get_game(game_id: str):
+    return await client.get(f"/games/{game_id}")
+
+
+async def play_card(game_id: str, card_id: str):
+    return await client.post(
+        f"/games/{game_id}/play",
+        {"card_id": card_id}
+    )
+
+This gives you a clean separation between your UI and your backend.
+D. Data models
+
+app/models/game.py
+python
+
+from pydantic import BaseModel
+from typing import Optional
+
+
+class Card(BaseModel):
+    id: str
+    value: int
+    suit: str
+
+
+class Player(BaseModel):
+    id: str
+    username: str
+    score: int = 0
+
+
+class Round(BaseModel):
+    round_number: int
+    player_one_card: Optional[Card] = None
+    player_two_card: Optional[Card] = None
+    winner_id: Optional[str] = None
+
+
+class Game(BaseModel):
+    id: str
+    player_one: Player
+    player_two: Player
+    current_round: int
+    status: str
+    rounds: list[Round] = []
+
+These are illustrative models. You should align them with the actual response schemas from your FastAPI services.
+E. Game page
+
+app/pages/game.py
+
+This is where the actual card game interface lives.
+
+For an initial prototype, I'd use simple cards represented by buttons. Later, you can replace them with custom HTML/CSS card components.
+python
+
+from nicegui import ui
+from app.services.game_service import (
+    get_game,
+    play_card
+)
+
+
+@ui.page('/game/{game_id}')
+async def game_page(game_id: str):
+
+    ui.label('Card Game').classes('text-3xl font-bold')
+
+    game_container = ui.column().classes('w-full')
+
+    async def refresh_game():
+        try:
+            game = await get_game(game_id)
+
+            game_container.clear()
+
+            with game_container:
+                with ui.row().classes(
+                    'justify-between w-full'
+                ):
+                    ui.label(
+                        game['player_one']['username']
+                    )
+                    ui.label(
+                        game['player_two']['username']
+                    )
+
+                ui.label(
+                    f"Round: {game['current_round']}"
+                )
+
+                ui.label('Choose your card:')
+
+                # Example cards; normally obtained
+                # from the backend game state.
+                with ui.row():
+                    for card in game.get('available_cards', []):
+                        ui.button(
+                            f"{card['value']} of {card['suit']}",
+                            on_click=lambda c=card: submit_card(
+                                c['id']
+                            )
+                        )
+
+                ui.label(
+                    f"Status: {game['status']}"
+                )
+
+        except Exception as error:
+            ui.notify(
+                f"Could not load game: {error}",
+                type='negative'
+            )
+
+    async def submit_card(card_id: str):
+        try:
+            await play_card(game_id, card_id)
+            await refresh_game()
+
+        except Exception as error:
+            ui.notify(
+                f"Could not play card: {error}",
+                type='negative'
+            )
+
+    await refresh_game()
+
+Eventually, the game page should contain:
+
+Player 1
+Your turn
+
+Player 2
+8 ♥
+
+Your card
+K ♠
+
+Opponent's card
+Round winner: Player 2
+3 - 5
+
+Current score
+
+Your available cards
+2 ♦
+5 ♣
+10 ♥
+A ♠
+
+Illustrative UI mockup, not a live game.
+
+A few important considerations:
+
+    The backend should determine the winner, not the UI.
+
+    The UI should display the result returned by the backend.
+
+    A player should only see their own available cards, if the game has hidden information.
+
+    Disable card selection when it isn't the player's turn.
+
+    Avoid allowing duplicate submissions while a card is being played.
+
+F. Statistics page
+
+This is where Pandas and Matplotlib become useful.
+
+I'd initially aim for four types of statistics:
+
+    Overall game statistics.
+
+    Player win rates.
+
+    Distribution of card values played.
+
+    Historical performance over time.
+
+For example, your statistics service might return:
+json
+
+{
+    "total_games": 150,
+    "total_rounds": 1200,
+    "players": [
+        {
+            "username": "Alice",
+            "wins": 45,
+            "losses": 20
+        },
+        {
+            "username": "Bob",
+            "wins": 35,
+            "losses": 30
+        }
+    ]
+}
+
+app/analytics/calculations.py
+python
+
+import pandas as pd
+
+
+def calculate_player_statistics(data):
+
+    df = pd.DataFrame(data)
+
+    df["games_played"] = (
+        df["wins"] + df["losses"]
+    )
+
+    df["win_rate"] = (
+        df["wins"] / df["games_played"] * 100
+    ).fillna(0)
+
+    return df
+
+app/analytics/charts.py
+python
+
+import matplotlib.pyplot as plt
+
+
+def create_win_rate_chart(df):
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+
+    ax.bar(
+        df["username"],
+        df["win_rate"],
+        color="steelblue"
+    )
+
+    ax.set_title("Player Win Rates")
+    ax.set_ylabel("Win rate (%)")
+    ax.set_ylim(0, 100)
+
+    ax.grid(axis="y", alpha=0.3)
+
+    fig.tight_layout()
+
+    return fig
+
+app/pages/statistics.py
+python
+
+from nicegui import ui
+import pandas as pd
+
+from app.analytics.calculations import (
+    calculate_player_statistics
+)
+
+from app.analytics.charts import (
+    create_win_rate_chart
+)
+
+
+@ui.page('/statistics')
+async def statistics_page():
+
+    ui.label(
+        'Game Statistics'
+    ).classes('text-3xl font-bold')
+
+    # Example data.
+    # Replace with a request to your statistics service.
+    data = [
+        {"username": "Alice", "wins": 45, "losses": 20},
+        {"username": "Bob", "wins": 35, "losses": 30},
+    ]
+
+    df = calculate_player_statistics(data)
+
+    with ui.row().classes('w-full'):
+        ui.label('Total players: 2')
+        ui.label('Total games: 150')
+
+    ui.label('Player performance')
+
+    ui.table(
+        columns=[
+            {
+                'name': 'username',
+                'label': 'Player',
+                'field': 'username'
+            },
+            {
+                'name': 'wins',
+                'label': 'Wins',
+                'field': 'wins'
+            },
+            {
+                'name': 'losses',
+                'label': 'Losses',
+                'field': 'losses'
+            },
+            {
+                'name': 'win_rate',
+                'label': 'Win rate (%)',
+                'field': 'win_rate'
+            },
+        ],
+        rows=df.round(2).to_dict('records')
+    )
+
+    ui.pyplot(create_win_rate_chart(df))
+
+My recommendation regarding Pandas and Matplotlib:
+
+    Pandas: Yes. Excellent for grouping, filtering, aggregating and transforming historical game data.
+
+    Matplotlib: Yes, especially for simple statistical charts.
+
+    Plotly: Consider it if you want interactive charts with hover information and zooming.
+
+One architectural detail matters: if you already have a statistics microservice, let it perform the heavy aggregation. The UI should not download your entire game history just to calculate a win rate. Pandas should primarily be used for presentation-level transformations and smaller datasets.
+G. Application entry point
+
+app/main.py
+python
+
+from nicegui import ui
+
+from app.pages.game import game_page
+from app.pages.statistics import statistics_page
+
+
+@ui.page('/')
+def home_page():
+
+    ui.label(
+        'Card Game Dashboard'
+    ).classes('text-3xl font-bold')
+
+    ui.label('Welcome to the card game!')
+
+    ui.button(
+        'Play Game',
+        on_click=lambda: ui.navigate.to('/game/demo')
+    )
+
+    ui.button(
+        'Statistics',
+        on_click=lambda: ui.navigate.to('/statistics')
+    )
+
+
+ui.run(
+    title='Card Game',
+    port=8080,
+    reload=True
+)
+
+Run it with:
+bash
+
+python -m app.main
+
+You can then access it at http://localhost:8080.
+5. What the finished application could look like
+
+I'd aim for three main pages.
+
+CardGame
+Dashboard
+
+Game
+
+Play rounds and see scores
+
+Statistics
+
+Analyze player performance
+
+Players
+
+Player profiles and history
+
+Statistics overview
+
+Games
+150
+
+Rounds
+1,200
+
+Players
+12
+
+Win rate
+Chart
+
+Illustrative player performance data.
+	Win rate
+Alice	69%
+Bob	54%
+Charlie	75%
+David	42%
+
+Recent games
+
+Player 1
+	
+
+Player 2
+	
+
+Winner
+
+Alice
+	
+
+Bob
+	
+
+Alice
+
+Charlie
+	
+
+David
+	
+
+Charlie
+
+Bob
+	
+
+Alice
+	
+
+Bob
+
+Illustrative dashboard design with fictional data.
+6. Development roadmap
+
+I would develop this in stages rather than trying to implement everything simultaneously.
+
+    Phase 1 – Establish the UI application
+
+        Create the repository and virtual environment.
+
+        Install NiceGUI.
+
+        Create the project structure.
+
+        Implement navigation.
+
+        Create the API client.
+
+        Connect to one existing FastAPI endpoint.
+    First milestone: UI communicates with backend
+
+    Phase 2 – Implement the game interface
+
+        Display the two players.
+
+        Display available cards.
+
+        Implement card selection.
+
+        Display the opponent's played card.
+
+        Display the round winner.
+
+        Display the running score.
+
+        Handle errors and invalid moves.
+    Milestone: Play a complete game through the UI
+
+    Phase 3 – Implement statistics
+
+        Connect to the statistics service.
+
+        Create player statistics tables.
+
+        Calculate win rates.
+
+        Display historical game results.
+
+        Add charts with Matplotlib.
+
+        Add filters by player and date.
+    Milestone: Functional statistics dashboard
+
+    Phase 4 – Improve the user experience
+
+        Custom card designs.
+
+        Better layout and styling.
+
+        Loading indicators.
+
+        Notifications.
+
+        Real-time updates using WebSockets.
+
+        Responsive layout.
+    Milestone: Polished game experience
+
+    Phase 5 – Testing and deployment
+
+        Unit tests for API clients and analytics.
+
+        Integration tests against your services.
+
+        Dockerize the UI.
+
+        Configure environment variables.
+
+        Add logging and error handling.
+
+        Deploy alongside your existing microservices.
+
+7. A few design decisions I'd make early
+
+Concern
+	
+
+Recommendation
+
+Backend communication
+	
+
+HTTP with httpx
+
+Real-time gameplay
+	
+
+WebSockets
+
+UI framework
+	
+
+NiceGUI
+
+Data validation
+	
+
+Pydantic
+
+Data processing
+	
+
+Pandas
+
+Charts
+	
+
+Matplotlib initially
+
+UI state
+	
+
+NiceGUI client/session state
+
+Testing
+	
+
+Pytest
+
+Deployment
+	
+
+Docker
+
+One particularly important point is session management. If multiple users can play simultaneously, don't store authoritative game state in global Python variables. Keep game state in your backend and associate UI sessions with the appropriate game and player.
+8. My suggested first development sprint
+
+I would deliberately keep the first version small:
+
+    Create a NiceGUI application with a home page.
+
+    Add a navigation menu with Game and Statistics.
+
+    Connect the application to your existing FastAPI game service.
+
+    Retrieve an existing game and display its two players.
+
+    Display the available cards and allow a player to select one.
+
+    Display the result returned by the backend.
+
+Don't implement Pandas or Matplotlib immediately. First establish that your UI can communicate with the backend correctly. The statistics page can initially display a simple table.
+
+Given those choices, I'd design this as a two-player, human-versus-human card game with a separate statistics dashboard, where both players interact through the UI and the backend handles all game rules.
+
+Since your backend is still planned, this is a good opportunity to establish clean API contracts before implementing the microservices.
+
+My recommendation is to build the UI with NiceGUI, FastAPI for the backend, Pydantic for shared data contracts, and Pandas/Matplotlib for statistics.
+
+There is one important architectural decision: I would make the UI a single application with separate pages, not separate UI microservices. Your game, player, and statistics services can remain independent.
+1. Refined architecture
+
+I would start with this architecture:
+
+NiceGUI frontend
+
+Game room · Game board · Player profiles · Statistics dashboard
+REST API + WebSocket
+
+FastAPI API Gateway
+
+Authentication · Request routing · API contracts
+
+Game service
+
+Game state, rounds, card comparison, winner
+
+Player service
+
+Profiles, player identities
+
+Statistics service
+
+Aggregations, player and card statistics
+
+Event/message broker
+
+Game events and statistics updates
+
+Persistence layer
+
+PostgreSQL · Redis (optional)
+Responsibilities
+
+Component
+	
+
+Responsibility
+
+NiceGUI
+	
+
+Rendering, navigation, user interaction
+
+API Gateway
+	
+
+Authentication and API entry point
+
+Game service
+	
+
+Game rules and authoritative game state
+
+Player service
+	
+
+Player management
+
+Statistics service
+	
+
+Player and card analytics
+
+PostgreSQL
+	
+
+Persistent game data
+
+Redis
+	
+
+Temporary state, caching, pub/sub if needed
+
+Message broker
+	
+
+Event delivery between services
+
+You don't necessarily need Redis and a message broker in your first version. I'd begin with PostgreSQL and direct service communication, then introduce asynchronous events when there is a real need.
+2. Define the game domain first
+
+Before writing UI code, define your domain models.
+
+For your game, I'd start with these entities:
+
+Player
+python
+
+class Player:
+    id: UUID
+    username: str
+
+Card
+python
+
+class Card:
+    id: UUID
+    value: int
+    suit: str
+
+Game
+python
+
+class Game:
+    id: UUID
+    player_one_id: UUID
+    player_two_id: UUID
+    status: GameStatus
+    current_round: int
+    score_player_one: int
+    score_player_two: int
+
+Round
+python
+
+class Round:
+    id: UUID
+    game_id: UUID
+    round_number: int
+    winner_id: UUID | None
+
+PlayedCard
+python
+
+class PlayedCard:
+    round_id: UUID
+    player_id: UUID
+    card_id: UUID
+
+I would also introduce enums:
+python
+
+from enum import Enum
+
+
+class GameStatus(str, Enum):
+    WAITING = "waiting"
+    IN_PROGRESS = "in_progress"
+    FINISHED = "finished"
+
+
+class RoundStatus(str, Enum):
+    WAITING_FOR_CARDS = "waiting_for_cards"
+    COMPLETED = "completed"
+
+An important distinction: the card's value, suit, and comparison rules should be defined centrally in the game service. The UI should never independently decide who won.
+
+For example, if both players submit a card, the game service compares their values, records the winner, updates the score, and publishes the result.
+3. Refined frontend repository
+
+I'd use this structure:
+text
+
+cardgame-ui/
+│
+├── app/
+│   ├── main.py
+│   ├── config.py
+│   │
+│   ├── pages/
+│   │   ├── home.py
+│   │   ├── lobby.py
+│   │   ├── game.py
+│   │   ├── statistics.py
+│   │   └── player_profile.py
+│   │
+│   ├── components/
+│   │   ├── navbar.py
+│   │   ├── card.py
+│   │   ├── player_panel.py
+│   │   ├── scoreboard.py
+│   │   ├── round_result.py
+│   │   └── statistics_cards.py
+│   │
+│   ├── services/
+│   │   ├── api_client.py
+│   │   ├── game_client.py
+│   │   ├── player_client.py
+│   │   └── statistics_client.py
+│   │
+│   ├── models/
+│   │   ├── player.py
+│   │   ├── card.py
+│   │   ├── game.py
+│   │   ├── round.py
+│   │   └── statistics.py
+│   │
+│   ├── state/
+│   │   ├── session.py
+│   │   └── game_state.py
+│   │
+│   ├── analytics/
+│   │   ├── transformations.py
+│   │   └── visualizations.py
+│   │
+│   └── utils/
+│       ├── formatting.py
+│       └── error_handling.py
+│
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── ui/
+│
+├── requirements.txt
+├── Dockerfile
+├── .env.example
+└── README.md
+
+I would separate state/ from models/:
+
+    Models describe data received from the backend.
+
+    State describes what the current UI session is displaying.
+
+This distinction becomes important when two people are playing the same game simultaneously.
+4. How the two-player experience should work
+
+I would design the game as a multiplayer room system.
+
+Game room #1042
+In progress
+
+Alice
+Connected
+3
+
+Rounds won
+
+Bob
+Connected
+2
+
+Rounds won
+
+Current round: 6
+
+Waiting for both players to play
+?
+
+Alice's card
+?
+
+Bob's card
+
+Your hand
+2 ♥
+5 ♦
+8 ♣
+K ♠
+
+Illustrative game interface, not a live game.
+
+The intended workflow:
+
+    Alice creates a game room.
+
+    Bob joins using a room code or invitation.
+
+    Both players connect to the same game.
+
+    Each player sees their own available cards.
+
+    Alice plays a card.
+
+    Bob plays a card.
+
+    Once both cards have been submitted, the game service determines the winner.
+
+    Both UIs receive the round result.
+
+    The next round begins.
+
+Important: simultaneous card submission
+
+I would implement this as a two-player submission system.
+
+The backend should maintain something like:
+python
+
+class RoundState:
+    round_number: int
+    player_one_played: bool
+    player_two_played: bool
+    status: RoundStatus
+
+The cards themselves should be kept private until both players have played, if your game rules require simultaneous play.
+
+This prevents one player from gaining an advantage by seeing the opponent's card before submitting their own.
+
+The backend should also validate that:
+
+    The player belongs to the game.
+
+    The player hasn't already submitted a card.
+
+    The card belongs to that player's hand.
+
+    The round is still accepting submissions.
+
+This is why I would make the game service authoritative.
+5. Backend API contracts
+
+Since your backend isn't implemented yet, I would agree on these contracts before developing the frontend.
+
+Here is a proposed API design.
+Game service
+
+Method
+	
+
+Endpoint
+	
+
+Purpose
+
+POST
+	
+
+/games
+	
+
+Create game
+
+POST
+	
+
+/games/{id}/join
+	
+
+Join game
+
+GET
+	
+
+/games/{id}
+	
+
+Get game state for current player
+
+POST
+	
+
+/games/{id}/rounds/current/play
+	
+
+Submit card
+
+GET
+	
+
+/games/{id}/rounds
+	
+
+Get round history
+
+POST
+	
+
+/games/{id}/finish
+	
+
+Finish game, if supported by rules
+
+WS
+	
+
+/games/{id}/events
+	
+
+Subscribe to game updates
+Player service
+
+Method
+	
+
+Endpoint
+	
+
+Purpose
+
+POST
+	
+
+/players
+	
+
+Register player
+
+GET
+	
+
+/players/{id}
+	
+
+Get player profile
+
+GET
+	
+
+/players
+	
+
+List players
+
+GET
+	
+
+/players/{id}/games
+	
+
+Player game history
+Statistics service
+
+Method
+	
+
+Endpoint
+	
+
+Purpose
+
+GET
+	
+
+/statistics/overview
+	
+
+Overall statistics
+
+GET
+	
+
+/statistics/players
+	
+
+All player statistics
+
+GET
+	
+
+/statistics/players/{id}
+	
+
+Individual statistics
+
+GET
+	
+
+/statistics/cards
+	
+
+Card performance
+
+GET
+	
+
+/statistics/cards/distribution
+	
+
+Played-card distribution
+
+GET
+	
+
+/statistics/games/history
+	
+
+Historical game data
+Example game response
+
+I would make the game endpoint return a player-specific view:
+json
+
+{
+  "id": "game-1042",
+  "status": "in_progress",
+  "current_round": 6,
+  "you": {
+    "player_id": "alice",
+    "username": "Alice",
+    "score": 3,
+    "has_played": false,
+    "hand": [
+      {
+        "id": "card-1",
+        "value": 2,
+        "suit": "hearts"
+      },
+      {
+        "id": "card-2",
+        "value": 8,
+        "suit": "clubs"
+      }
+    ]
+  },
+  "opponent": {
+    "player_id": "bob",
+    "username": "Bob",
+    "score": 2,
+    "has_played": true
+  },
+  "current_round": {
+    "round_number": 6,
+    "status": "waiting_for_cards"
+  }
+}
+
+Notice that the opponent's hand and submitted card aren't exposed.
+
+The API should identify the current player through their authenticated session or token, rather than trusting a player ID supplied by the UI.
+6. Refined statistics architecture
+
+Because you want both player and card statistics, I would make the statistics service expose aggregated data rather than having the UI process every historical game.
+
+I'd start with these metrics:
+Player statistics
+
+    Total games played.
+
+    Games won and lost.
+
+    Win rate.
+
+    Total rounds won.
+
+    Average rounds won per game.
+
+    Longest winning streak.
+
+    Performance over time.
+
+Chart
+
+Illustrative win-rate comparison.
+	Win rate
+Alice	68%
+Bob	54%
+Charlie	75%
+David	42%
+Card statistics
+
+    Number of times each card was played.
+
+    Number of times each card won.
+
+    Win percentage per card.
+
+    Most frequently played card.
+
+    Average value of winning cards.
+
+    Performance by suit.
+
+    Distribution of played card values.
+
+For example:
+Chart
+
+Illustrative win percentage by card value.
+	Win rate
+2	20%
+4	30%
+6	40%
+8	55%
+10	70%
+12	90%
+
+One important statistical distinction: a card's win percentage should be calculated as:
+Win rate=Rounds won using cardRounds in which card was played×100
+Win rate=Rounds in which card was playedRounds won using card​×100
+
+Don't calculate it using the number of games won. A game can contain many rounds.
+
+Also, account for ties if your rules allow them.
+Where Pandas fits
+
+I would use Pandas inside the statistics service if it needs to process large analytical datasets, or in the UI for small presentation transformations.
+
+My preferred division:
+
+Operation
+	
+
+Location
+
+Persist game results
+	
+
+Game service/database
+
+Record card-play events
+	
+
+Game service
+
+Aggregate card statistics
+	
+
+Statistics service
+
+Calculate player win rates
+	
+
+Statistics service
+
+Format data for charts
+	
+
+UI
+
+Render charts
+	
+
+UI
+
+For a first version, you could simply return pre-aggregated JSON from the statistics service and feed it into Matplotlib.
+
+You don't need to introduce a separate analytics database immediately.
+7. A better frontend implementation skeleton
+
+I'd now slightly adjust the earlier skeleton to support multiplayer sessions.
+text
+
+cardgame-ui/
+│
+├── app/
+│   ├── main.py
+│   ├── config.py
+│   │
+│   ├── pages/
+│   │   ├── home.py
+│   │   ├── lobby.py
+│   │   ├── game.py
+│   │   ├── statistics.py
+│   │   └── player_profile.py
+│   │
+│   ├── components/
+│   │   ├── card.py
+│   │   ├── player_panel.py
+│   │   ├── scoreboard.py
+│   │   ├── round_result.py
+│   │   └── charts.py
+│   │
+│   ├── services/
+│   │   ├── api_client.py
+│   │   ├── game_client.py
+│   │   ├── player_client.py
+│   │   ├── statistics_client.py
+│   │   └── websocket_client.py
+│   │
+│   ├── models/
+│   │   ├── game.py
+│   │   ├── player.py
+│   │   ├── card.py
+│   │   └── statistics.py
+│   │
+│   ├── state/
+│   │   ├── session.py
+│   │   └── game_state.py
+│   │
+│   └── analytics/
+│       ├── transformations.py
+│       └── visualizations.py
+│
+├── tests/
+├── requirements.txt
+├── Dockerfile
+└── README.md
+
+Example: game service client
+
+app/services/game_client.py
+python
+
+from app.services.api_client import APIClient
+
+
+class GameClient:
+
+    def __init__(self, api: APIClient):
+        self.api = api
+
+    async def create_game(self):
+        return await self.api.post("/games", {})
+
+    async def join_game(self, game_id: str):
+        return await self.api.post(
+            f"/games/{game_id}/join",
+            {}
+        )
+
+    async def get_game(self, game_id: str):
+        return await self.api.get(
+            f"/games/{game_id}"
+        )
+
+    async def play_card(
+        self,
+        game_id: str,
+        card_id: str
+    ):
+        return await self.api.post(
+            f"/games/{game_id}/rounds/current/play",
+            {"card_id": card_id}
+        )
+
+The API client should attach the current player's authentication token to requests.
+Example: game state
+
+app/state/game_state.py
+python
+
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass
+class GameSessionState:
+
+    game_id: Optional[str] = None
+
+    current_round: int = 0
+
+    player_id: Optional[str] = None
+
+    has_played: bool = False
+
+    game_status: str = "waiting"
+
+    score_player_one: int = 0
+
+    score_player_two: int = 0
+
+This is only the frontend's local representation. It should never replace the backend's authoritative state.
+Example: reusable card component
+
+app/components/card.py
+python
+
+from nicegui import ui
+
+
+def render_card(card, on_select=None):
+
+    with ui.card().classes(
+        "w-24 h-36 cursor-pointer "
+        "items-center justify-center"
+    ):
+
+        ui.label(
+            str(card["value"])
+        ).classes("text-3xl font-bold")
+
+        ui.label(
+            card["suit"]
+        ).classes("text-lg")
+
+        if on_select:
+            ui.button(
+                "Play",
+                on_click=lambda: on_select(card["id"])
+            )
+
+This way, the same card component can be reused in the player's hand, round history, and statistics pages.
+8. Event-driven communication
+
+For multiplayer gameplay, I'd eventually introduce a game event system.
+
+The game service could publish events such as:
+
+Event
+	
+
+Meaning
+
+player_joined
+	
+
+Another player entered
+
+card_played
+	
+
+A player submitted a card
+
+round_completed
+	
+
+Both cards were submitted and compared
+
+game_finished
+	
+
+The game ended
+
+player_disconnected
+	
+
+A player lost connection
+
+The WebSocket connection delivers these events to both players.
+
+For example:
+json
+
+{
+  "event": "round_completed",
+  "game_id": "game-1042",
+  "round_number": 6,
+  "winner_id": "alice",
+  "score": {
+    "alice": 4,
+    "bob": 2
+  }
+}
+
+The UI receives the event and refreshes the scoreboard and round result.
+
+For your first implementation, I'd use direct WebSocket connections managed by the game service. Later, if you scale to multiple game-service instances, introduce Redis Pub/Sub or a message broker to distribute events between instances.
+9. Development plan
+Milestone 1 — Domain and API design
+Start here
+
+    Define game rules and card comparison.
+    Define player and game models.
+    Define game lifecycle.
+    Define API request/response contracts.
+    Define authentication and player identification.
+
+Milestone 2 — Backend foundation
+
+    Implement player service.
+    Implement game creation and joining.
+    Implement card submission.
+    Implement round resolution.
+    Persist games and results.
+
+Milestone 3 — Frontend foundation
+
+    Create NiceGUI application.
+    Implement navigation and lobby.
+    Implement API client.
+    Implement login/session handling.
+    Connect to the game service.
+
+Milestone 4 — Multiplayer UI
+
+    Display both players.
+    Display the current player's hand.
+    Implement card selection.
+    Display round results.
+    Implement WebSocket updates.
+    Test two separate browser sessions.
+
+Milestone 5 — Statistics
+
+    Store historical round results.
+    Implement player statistics.
+    Implement card statistics.
+    Build Pandas transformations where useful.
+    Add Matplotlib charts.
+    Add filtering and historical views.
+
+Milestone 6 — Deployment and quality
+
+    Dockerize frontend and services.
+    Implement integration tests.
+    Add logging.
+    Handle disconnections and reconnections.
+    Test concurrent games.
+
+10. Technology decisions
+
+My final proposed stack would be:
+
+Layer
+	
+
+Technology
+
+Frontend
+	
+
+NiceGUI
+
+Backend
+	
+
+FastAPI
+
+Data contracts
+	
+
+Pydantic
+
+HTTP client
+	
+
+httpx
+
+Realtime communication
+	
+
+WebSockets
+
+Database
+	
+
+PostgreSQL
+
+ORM
+	
+
+SQLAlchemy
+
+Cache / PubSub
+	
+
+Redis (later)
+
+Analytics
+	
+
+Pandas
+
+Visualization
+	
+
+Matplotlib
+
+Testing
+	
+
+Pytest
+
+Deployment
+	
+
+Docker Compose
+
+I would also consider using Alembic for database migrations.
+11. What I'd build first
+
+I would resist the temptation to start by building the statistics dashboard or polishing the card graphics.
+
+The first useful prototype should be this:
+First prototype
+
+    Player 1 opens the application and creates a room.
+    Player 2 opens another browser and joins the room.
+    Both see their own hands.
+    Both submit one card.
+    The backend compares the cards and determines the winner.
+    Both screens update with the result and new score.
+    The game finishes and its results are persisted.
+
+Definition of done
+
+Two players can complete a full game using two separate browser sessions, with the backend correctly managing every round.
+
+Once this works, the statistics page becomes much easier because you already have properly structured historical data.
+
+One final recommendation: keep the game service independent of NiceGUI and keep the statistics service independent of Pandas in the UI. Your backend should remain usable by another frontend in the future, such as a React application or mobile app.
+
+That gives you a clean separation and avoids coupling your entire architecture to your initial choice of Python UI framework.
