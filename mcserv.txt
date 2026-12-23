@@ -1,3 +1,8 @@
+Game rule:
+15 card decks, draw 1 each round if you have less than 5 cards, each card has atk and name and id, if both players chose a card with same atk 1 point to each else 2 points to the winner 0 to the loser, and there are 10 rounds
+After reading the specification, create a detailed plan for what should be in each file
+
+
 Considering the complete Card Battle specification and the Python packages you've selected, I would revise the microservice architecture slightly.
 
 My recommendation is to use a modular monorepo with four independently deployable services, rather than starting with one large application and extracting services later.

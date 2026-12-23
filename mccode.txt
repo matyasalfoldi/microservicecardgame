@@ -1,0 +1,854 @@
+Detailed implementation plan for the Card Battle microservices
+
+Based on your game rules and the proposed four-service microservice architecture, I recommend organizing the implementation around clear file responsibilities, separation of concerns, and independently testable business logic.
+
+The goal is that every file has a specific responsibility, rather than allowing business logic to become scattered across API routes, database models, and service classes.
+
+Before implementation, there are a few game rules worth making explicit:
+
+- Each player starts with a 15-card deck.
+- A player draws one card at the beginning of a round if their hand contains fewer than five cards.
+- Each player selects one card per round.
+- Both selected cards are compared by attack value (atk).
+- Equal attack values award one point to each player.
+- Different attack values award two points to the winner and zero to the loser.
+- A match consists of exactly 10 rounds.
+
+One important detail to clarify in the implementation: the rules don't specify what happens when a player has no cards left to draw. I recommend allowing the player to continue with their remaining hand and skipping the draw.
+
+I would also make the 15-card deck a match-start snapshot so that changing a configured deck cannot affect an ongoing match.
+
+1. Complete repository structure
+
+This is the structure I recommend implementing.
+
+text
+
+card-battle/
+│
+├── services/
+│   │
+│   ├── game-service/
+│   │   ├── app/
+│   │   │   ├── main.py
+│   │   │   ├── config.py
+│   │   │   │
+│   │   │   ├── api/
+│   │   │   │   ├── dependencies.py
+│   │   │   │   ├── routes/
+│   │   │   │   │   ├── matches.py
+│   │   │   │   │   ├── rounds.py
+│   │   │   │   │   └── history.py
+│   │   │   │   │
+│   │   │   └── websocket/
+│   │   │       ├── connection_manager.py
+│   │   │       └── match_events.py
+│   │   │
+│   │   ├── domain/
+│   │   │   ├── entities/
+│   │   │   │   ├── match.py
+│   │   │   │   ├── player.py
+│   │   │   │   ├── round.py
+│   │   │   │   ├── card.py
+│   │   │   │   └── hand.py
+│   │   │   │
+│   │   │   ├── rules/
+│   │   │   │   ├── drawing.py
+│   │   │   │   ├── battle.py
+│   │   │   │   ├── scoring.py
+│   │   │   │   └── match.py
+│   │   │   │
+│   │   │   ├── enums.py
+│   │   │   └── exceptions.py
+│   │   │
+│   │   ├── application/
+│   │   │   ├── services/
+│   │   │   │   ├── match_service.py
+│   │   │   │   ├── round_service.py
+│   │   │   │   ├── battle_service.py
+│   │   │   │   └── history_service.py
+│   │   │   │
+│   │   │   ├── commands/
+│   │   │   │   ├── create_match.py
+│   │   │   │   ├── submit_card.py
+│   │   │   │   └── start_round.py
+│   │   │   │
+│   │   │   └── interfaces/
+│   │   │       ├── match_repository.py
+│   │   │       ├── card_client.py
+│   │   │       ├── player_client.py
+│   │   │       └── event_publisher.py
+│   │   │
+│   │   ├── infrastructure/
+│   │   │   ├── database/
+│   │   │   │   ├── session.py
+│   │   │   │   ├── models/
+│   │   │   │   │   ├── match_model.py
+│   │   │   │   │   ├── round_model.py
+│   │   │   │   │   ├── card_instance_model.py
+│   │   │   │   │   └── match_player_model.py
+│   │   │   │   │
+│   │   │   │   └── repositories/
+│   │   │   │       └── match_repository.py
+│   │   │   │
+│   │   │   ├── redis/
+│   │   │   │   └── event_publisher.py
+│   │   │   │
+│   │   │   └── clients/
+│   │   │       ├── card_client.py
+│   │   │       └── player_client.py
+│   │   │
+│   │   └── schemas/
+│   │       ├── match.py
+│   │       ├── round.py
+│   │       ├── card.py
+│   │       └── history.py
+│   │
+│   │   ├── alembic/
+│   │   ├── tests/
+│   │   │   ├── unit/
+│   │   │   ├── integration/
+│   │   │   └── api/
+│   │   ├── Dockerfile
+│   │   ├── requirements.txt
+│   │   └── alembic.ini
+│   │
+│   ├── player-service/
+│   │   ├── app/
+│   │   │   ├── main.py
+│   │   │   ├── config.py
+│   │   │   ├── api/
+│   │   │   │   ├── dependencies.py
+│   │   │   │   └── routes/
+│   │   │   │       ├── auth.py
+│   │   │   │       ├── players.py
+│   │   │   │       └── statistics.py
+│   │   │   │
+│   │   │   ├── domain/
+│   │   │   │   ├── entities/
+│   │   │   │   │   └── player.py
+│   │   │   │   ├── exceptions.py
+│   │   │   │   └── enums.py
+│   │   │   │
+│   │   │   ├── application/
+│   │   │   │   └── services/
+│   │   │   │       ├── auth_service.py
+│   │   │   │       ├── player_service.py
+│   │   │   │       └── statistics_service.py
+│   │   │   │
+│   │   │   ├── infrastructure/
+│   │   │   │   └── database/
+│   │   │   │       ├── session.py
+│   │   │   │       ├── models/
+│   │   │   │       └── repositories/
+│   │   │   │
+│   │   │   └── schemas/
+│   │   │       ├── auth.py
+│   │   │       └── player.py
+│   │   │
+│   │   ├── alembic/
+│   │   ├── tests/
+│   │   ├── Dockerfile
+│   │   ├── requirements.txt
+│   │   └── alembic.ini
+│   │
+│   ├── card-service/
+│   │   ├── app/
+│   │   │   ├── main.py
+│   │   │   ├── config.py
+│   │   │   ├── api/
+│   │   │   │   ├── dependencies.py
+│   │   │   │   └── routes/
+│   │   │   │       ├── cards.py
+│   │   │   │       └── decks.py
+│   │   │   │
+│   │   │   ├── domain/
+│   │   │   │   ├── entities/
+│   │   │   │   │   ├── card.py
+│   │   │   │   │   └── deck.py
+│   │   │   │   ├── rules/
+│   │   │   │   │   └── deck_validation.py
+│   │   │   │   └── exceptions.py
+│   │   │   │
+│   │   │   ├── application/
+│   │   │   │   └── services/
+│   │   │   │       ├── card_service.py
+│   │   │   │       └── deck_service.py
+│   │   │   │
+│   │   │   ├── infrastructure/
+│   │   │   │   └── database/
+│   │   │   │       ├── session.py
+│   │   │   │       ├── models/
+│   │   │   │       └── repositories/
+│   │   │   │
+│   │   │   └── schemas/
+│   │   │       ├── card.py
+│   │   │       └── deck.py
+│   │   │
+│   │   ├── alembic/
+│   │   ├── tests/
+│   │   ├── Dockerfile
+│   │   ├── requirements.txt
+│   │   └── alembic.ini
+│   │
+│   └── matchmaking-service/
+│       ├── app/
+│       │   ├── main.py
+│       │   ├── config.py
+│       │   ├── api/
+│       │   │   ├── dependencies.py
+│       │   │   └── routes/
+│       │   │       └── matchmaking.py
+│       │   │
+│       │   ├── domain/
+│       │   │   ├── entities/
+│       │   │   │   └── queue_entry.py
+│       │   │   └── exceptions.py
+│       │   │
+│       │   ├── application/
+│       │   │   └── services/
+│       │   │       └── matchmaking_service.py
+│       │   │
+│       │   └── infrastructure/
+│       │       ├── redis/
+│       │       │   └── queue_repository.py
+│       │       └── clients/
+│       │           └── game_client.py
+│       │
+│       ├── tests/
+│       ├── Dockerfile
+│       └── requirements.txt
+│
+├── shared/
+│   └── contracts/
+│       ├── events.py
+│       ├── enums.py
+│       └── schemas.py
+│
+├── infrastructure/
+│   └── docker-compose.yml
+│
+├── tests/
+│   └── e2e/
+│
+├── docs/
+│   ├── architecture.md
+│   ├── game-rules.md
+│   └── api-contracts.md
+│
+├── .env.example
+├── .gitignore
+├── pyproject.toml
+└── README.md
+
+2. Game Service — detailed file responsibilities
+
+This service contains the actual game engine. It should be the only service capable of deciding the outcome of a battle.
+
+2.1 Application entry point
+
+File | Responsibility
+main.py | Creates the FastAPI application, registers routes, configures middleware and lifecycle events.
+config.py | Loads environment variables, database URLs, Redis configuration and other settings.
+api/dependencies.py | Provides database sessions, application services and authentication dependencies to endpoints.
+
+2.2 Domain entities
+
+These files contain the core objects representing the game.
+
+File | Responsibility
+entities/card.py | Represents an individual card instance used during a match. Contains card ID, name and attack value.
+entities/hand.py | Represents a player's current hand. Handles adding, removing and retrieving cards.
+entities/player.py | Represents a player participating in a match, including their hand and score.
+entities/round.py | Represents one round, its number, submitted cards, result and status.
+entities/match.py | Represents the complete match, its players, deck snapshots, rounds, scores and lifecycle.
+enums.py | Defines match statuses, round statuses, submission statuses and player roles.
+exceptions.py | Defines domain errors such as invalid card selection, completed match and invalid round.
+
+An important distinction:
+
+A card definition and a card instance are not the same thing.
+
+For example:
+
+python
+
+CardDefinition:
+    id
+    name
+    atk
+
+CardInstance:
+    instance_id
+    definition_id
+    name
+    atk
+    owner_id
+
+This allows the same card definition to exist in different players' decks without creating ID conflicts.
+
+2.3 Domain rules
+
+This is arguably the most important directory in the project.
+
+It contains the actual game rules without depending on FastAPI, SQLAlchemy or Redis.
+
+File | Responsibility
+rules/drawing.py | Determines whether a player should draw a card.
+rules/battle.py | Compares the attack values of two submitted cards.
+rules/scoring.py | Calculates the points awarded to each player.
+rules/match.py | Enforces match rules, including the 10-round limit and completion conditions.
+
+drawing.py
+
+Responsibilities:
+
+- Check whether the player has fewer than five cards.
+- Draw one card if eligible.
+- Prevent drawing when the deck is empty.
+- Ensure cards are removed from the remaining deck.
+
+Suggested function:
+
+python
+
+def should_draw_card(hand_size: int) -> bool:
+    return hand_size < 5
+
+The application service will coordinate the actual draw.
+
+battle.py
+
+Responsibilities:
+
+- Receive two selected card instances.
+- Compare their attack values.
+- Determine whether the result is a tie or a victory.
+
+Suggested result:
+
+python
+
+BattleResult:
+    winner_id
+    is_draw
+    player_one_atk
+    player_two_atk
+
+The domain rule should not know anything about HTTP requests or database records.
+
+scoring.py
+
+Responsibilities:
+
+- Award one point to each player on a tie.
+- Award two points to the winner.
+- Award zero points to the loser.
+- Return the updated score values.
+
+Suggested rules:
+
+Condition | Player 1 | Player 2
+Player 1 wins | 2 | 0
+Player 2 wins | 0 | 2
+Equal attack | 1 | 1
+
+match.py
+
+Responsibilities:
+
+- Ensure the match has exactly two participants.
+- Prevent starting more than 10 rounds.
+- Determine when the match has finished.
+- Determine the final winner or draw.
+
+2.4 Application services
+
+Application services coordinate domain rules and persistence.
+
+File | Responsibility
+match_service.py | Creates matches, initializes decks, manages match lifecycle and retrieves match information.
+round_service.py | Starts rounds, handles card drawing and manages round state.
+battle_service.py | Resolves completed rounds and applies scoring rules.
+history_service.py | Retrieves completed matches and historical round results.
+
+The distinction between domain and application is important.
+
+For example:
+
+- battle.py decides who wins.
+- battle_service.py coordinates resolving the battle, saving its result and publishing an event.
+
+2.5 Commands
+
+File | Responsibility
+create_match.py | Defines the input and execution flow for creating a match.
+submit_card.py | Handles a player's card submission.
+start_round.py | Starts the next round and performs automatic drawing.
+
+These provide explicit application operations rather than placing all logic in API endpoints.
+
+2.6 Interfaces
+
+File | Responsibility
+match_repository.py | Defines the persistence operations required by the game engine.
+card_client.py | Defines how the Game Service retrieves deck configurations.
+player_client.py | Defines how the Game Service communicates with the Player Service.
+event_publisher.py | Defines how game events are published.
+
+These should be Python protocols or abstract interfaces.
+
+2.7 Infrastructure
+
+File | Responsibility
+database/session.py | Creates the asynchronous SQLAlchemy engine and session factory.
+models/match_model.py | Database representation of matches.
+models/round_model.py | Database representation of rounds.
+models/card_instance_model.py | Stores match-specific card instances.
+models/match_player_model.py | Stores participants and their scores.
+repositories/match_repository.py | Implements match persistence and retrieval.
+redis/event_publisher.py | Publishes game events to Redis.
+clients/card_client.py | Implements HTTP communication with Card Service.
+clients/player_client.py | Implements HTTP communication with Player Service.
+
+2.8 API routes
+
+File | Responsibility | Example endpoints
+matches.py | Match creation and retrieval. | POST /matches, GET /matches/{id}
+rounds.py | Round operations and card submissions. | POST /matches/{id}/rounds, POST /matches/{id}/rounds/{round_id}/submit
+history.py | Match history. | GET /players/{id}/history
+
+The routes should be thin.
+
+They should validate input, call application services and return response schemas.
+
+They should never implement battle calculations themselves.
+
+2.9 WebSockets
+
+File | Responsibility
+connection_manager.py | Tracks active WebSocket connections and manages player subscriptions.
+match_events.py | Formats and sends match-related events to connected players.
+
+Example events:
+
+- match_started
+- round_started
+- card_submitted
+- battle_resolved
+- round_finished
+- match_finished
+
+A player should only receive information they are allowed to see. In particular, one player must not receive the opponent's selected card before the round resolves.
+
+2.10 Schemas
+
+File | Responsibility
+schemas/card.py | Card response structures.
+schemas/match.py | Match creation and match response structures.
+schemas/round.py | Round submission and round result structures.
+schemas/history.py | Match history response structures.
+
+These are Pydantic schemas, not SQLAlchemy models.
+
+3. Player Service — detailed file responsibilities
+
+The Player Service owns player identity and authentication.
+
+File | Responsibility
+main.py | Initializes the FastAPI application.
+config.py | Loads JWT settings and database configuration.
+api/dependencies.py | Provides authentication and database dependencies.
+api/routes/auth.py | Registration, login, token refresh and logout if token revocation is implemented.
+api/routes/players.py | Player profile retrieval and modification.
+api/routes/statistics.py | Player statistics endpoints.
+domain/entities/player.py | Player domain entity.
+domain/enums.py | Player account statuses and roles.
+domain/exceptions.py | Authentication and player-related domain errors.
+application/services/auth_service.py | Registration, password verification and JWT issuance.
+application/services/player_service.py | Player profile management.
+application/services/statistics_service.py | Player statistics retrieval and updates.
+infrastructure/database/session.py | SQLAlchemy session management.
+infrastructure/database/models/ | Player, credential and statistics database models.
+infrastructure/database/repositories/ | Player and statistics persistence.
+schemas/auth.py | Registration, login and token response schemas.
+schemas/player.py | Player profile and statistics schemas.
+
+Suggested database models
+
+Player
+
+text
+
+id
+username
+email
+created_at
+updated_at
+status
+
+PlayerCredential
+
+text
+
+id
+player_id
+password_hash
+
+PlayerStatistics
+
+text
+
+id
+player_id
+matches_played
+matches_won
+matches_lost
+matches_drawn
+total_points
+
+The Player Service should be the authority on player identity.
+
+The Game Service should validate player identity through trusted JWT verification or an appropriate internal authentication mechanism.
+
+4. Card Service — detailed file responsibilities
+
+This service manages the available cards and player deck configurations.
+
+Files
+
+File | Responsibility
+main.py | Initializes FastAPI.
+config.py | Database and service configuration.
+api/dependencies.py | Database and authentication dependencies.
+api/routes/cards.py | Retrieves card definitions.
+api/routes/decks.py | Creates, edits and retrieves player decks.
+domain/entities/card.py | Represents a card definition.
+domain/entities/deck.py | Represents a configured deck.
+domain/rules/deck_validation.py | Ensures a deck satisfies composition rules.
+domain/exceptions.py | Invalid deck, missing card and related errors.
+application/services/card_service.py | Card definition management.
+application/services/deck_service.py | Deck creation, editing and validation.
+infrastructure/database/session.py | Database connection management.
+infrastructure/database/models/ | Card and deck database models.
+infrastructure/database/repositories/ | Card and deck persistence.
+schemas/card.py | Card request and response schemas.
+schemas/deck.py | Deck request and response schemas.
+
+Suggested database models
+
+Card
+
+text
+
+id
+name
+atk
+artwork_url
+created_at
+
+Deck
+
+text
+
+id
+player_id
+name
+version
+created_at
+updated_at
+
+DeckCard
+
+text
+
+id
+deck_id
+card_id
+quantity
+
+One architectural decision needs to be explicit: if the game requires exactly 15 cards, the Card Service should enforce that rule when a deck is finalized.
+
+If card definitions are globally available, the Game Service can retrieve the complete deck configuration and create its own independent snapshot.
+
+5. Matchmaking Service — detailed file responsibilities
+
+This service is responsible for finding opponents, not running the game.
+
+File | Responsibility
+main.py | Initializes FastAPI.
+config.py | Redis and Game Service configuration.
+api/dependencies.py | Provides Redis and client dependencies.
+api/routes/matchmaking.py | Queue join, queue leave and matchmaking status endpoints.
+domain/entities/queue_entry.py | Represents a player waiting for a match.
+domain/exceptions.py | Queue and matchmaking errors.
+application/services/matchmaking_service.py | Pairing algorithm and queue coordination.
+infrastructure/redis/queue_repository.py | Redis queue persistence and operations.
+infrastructure/clients/game_client.py | Requests match creation from the Game Service.
+
+Redis responsibilities
+
+Redis stores:
+
+- Players waiting for opponents.
+- Queue timestamps.
+- Temporary player availability.
+- Matchmaking status.
+
+The matchmaking process:
+
+1. Player requests matchmaking.
+2. Player enters the queue.
+3. Matchmaking finds another eligible player.
+4. Both players are reserved atomically.
+5. Matchmaking requests a match from Game Service.
+6. Both players receive the match ID.
+7. Players connect to the Game Service.
+
+Use Redis atomic operations or Lua scripts to prevent the same player from being paired twice.
+
+6. Shared contracts
+
+The shared/contracts/ directory should contain only definitions used for communication between services.
+
+File | Responsibility
+events.py | Event names and event payload contracts.
+enums.py | Shared communication enums.
+schemas.py | Common request and response contracts.
+
+For example, events.py could define:
+
+python
+
+MATCH_STARTED = "match_started"
+ROUND_STARTED = "round_started"
+CARD_SUBMITTED = "card_submitted"
+BATTLE_RESOLVED = "battle_resolved"
+MATCH_FINISHED = "match_finished"
+
+Do not put SQLAlchemy models, repositories or application services here.
+
+The services should remain independently deployable.
+
+7. Infrastructure files
+
+File | Responsibility
+infrastructure/docker-compose.yml | Starts the four services, PostgreSQL instances and Redis.
+.env.example | Documents required environment variables.
+.gitignore | Excludes virtual environments, caches, secrets and generated files.
+pyproject.toml | Shared development tooling and project configuration.
+README.md | Project setup, development and execution instructions.
+
+Each PostgreSQL-owning service should have its own Alembic configuration and migration history.
+
+The Game, Player and Card databases should be logically isolated.
+
+8. Game engine execution flow
+
+Before implementing endpoints, I would define the exact game lifecycle.
+
+Match lifecycle
+
+1. Create match
+   Game Service receives two player IDs and retrieves their validated 15-card deck configurations.
+2. Create snapshots
+   Game Service creates independent card instances and initializes both players' hands and scores.
+3. Start round
+   Increment the round number. Each player draws one card if their hand contains fewer than five cards and their deck is not empty.
+4. Submit cards
+   Both players independently select one card from their hands.
+5. Resolve battle
+   Once both submissions are received, compare attack values.
+6. Calculate scores
+   Apply the two-point victory or one-point tie rule.
+7. Persist round
+   Save selected cards, result, score changes and updated match state atomically.
+8. Continue or finish
+   Start the next round until round 10 is completed.
+9. Finalize match
+   Calculate the final result and publish the match completion event.
+
+Important game state considerations
+
+I recommend defining the following states:
+
+Match status
+
+python
+
+class MatchStatus:
+    WAITING = "waiting"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+Round status
+
+python
+
+class RoundStatus:
+    WAITING = "waiting"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+
+The game engine should enforce these transitions rather than allowing API requests to modify states arbitrarily.
+
+Example round state
+
+text
+
+Match
+ ├── Round 1
+ │    ├── Player 1 submission
+ │    ├── Player 2 submission
+ │    ├── Battle result
+ │    └── Score changes
+ │
+ ├── Round 2
+ │    ├── Player 1 submission
+ │    ├── Player 2 submission
+ │    ├── Battle result
+ │    └── Score changes
+ │
+ └── ...
+      └── Round 10
+
+A critical implementation detail is that each card submission must be validated and consumed exactly once. Concurrent submissions should be protected by database transactions and appropriate locking or optimistic concurrency controls.
+
+9. Database design
+
+Here is the proposed ownership of the main database entities.
+
+Game PostgreSQL
+
+- matches
+- match_players
+- rounds
+- card_instances
+- player_hands or equivalent card ownership records
+- card_submissions
+- battle_results
+- game_events (if implementing an event log/outbox)
+
+Player PostgreSQL
+
+- players
+- player_credentials
+- player_statistics
+- refresh_tokens (if refresh-token revocation is implemented)
+
+Card PostgreSQL
+
+- cards
+- decks
+- deck_cards
+
+For the Game Service, I would store the original card definition ID alongside the match-specific card instance ID. This makes it possible to track exactly which card was played while keeping card instances independent.
+
+10. Testing plan — file by file
+
+Testing should be designed alongside implementation, not postponed until the end.
+
+Test file | What it tests
+test_drawing.py | Draw eligibility, hand limit and empty decks.
+test_battle.py | Higher attack, lower attack and equal attack.
+test_scoring.py | All three scoring outcomes.
+test_match.py | Match lifecycle and 10-round restriction.
+test_hand.py | Adding, selecting and removing cards.
+test_round_service.py | Round initialization and submission handling.
+test_match_service.py | Match creation and deck snapshots.
+test_battle_service.py | Battle resolution and persistence.
+test_matches_api.py | Match API validation and responses.
+test_rounds_api.py | Round API and submission endpoints.
+test_auth.py | Registration, login and token validation.
+test_decks.py | Deck creation and 15-card validation.
+test_matchmaking.py | Queue operations and player pairing.
+
+Essential game rule test cases
+
+Scenario | Expected result
+Hand has 4 cards | Draw 1
+Hand has 5 cards | Draw 0
+Hand has 3 cards, deck has 0 | Draw 0
+Attack 10 vs 5 | 2–0
+Attack 5 vs 10 | 0–2
+Attack 7 vs 7 | 1–1
+Player submits a card twice | Reject second submission
+Only one player submits | Wait for opponent
+Both players submit | Resolve battle
+Round 10 resolves | Complete match
+Attempt to start round 11 | Reject
+
+I would additionally test simultaneous submissions, duplicate requests and database transaction rollback.
+
+11. Recommended implementation order
+
+I would implement the repository in the following sequence.
+
+Phase | Files / area | Deliverable
+1 | Root repository and configuration | Working monorepo
+2 | Card Service domain and database | Card definitions
+3 | Card Service API | Deck management
+4 | Player Service domain and database | Player accounts
+5 | Player Service API | Registration and login
+6 | Game Service domain | Complete game rules
+7 | Game Service unit tests | Verified game engine
+8 | Game Service database | Persistent matches
+9 | Game Service application layer | Match and round orchestration
+10 | Game Service REST API | Playable local matches
+11 | WebSockets | Real-time online matches
+12 | Matchmaking Service | Automatic opponent pairing
+13 | Redis event communication | Cross-instance notifications
+14 | E2E tests and Docker | Integrated application
+
+My strongest recommendation: finish the entire game engine and its unit tests before implementing WebSockets or matchmaking.
+
+The actual game rules are relatively simple. The complexity comes from making simultaneous submissions, persistence, reconnects and concurrent requests reliable.
+
+12. Definition of done for the project
+
+Before considering the backend complete, I would require these conditions:
+
+- [ ]All four services can run independently.
+- [ ]Each service owns its database responsibilities.
+- [ ]Players can register and authenticate.
+- [ ]Players can create valid 15-card decks.
+- [ ]A match can be created with two players.
+- [ ]Each match contains independent card snapshots.
+- [ ]Players automatically draw according to the hand-size rule.
+- [ ]Both players can submit cards independently.
+- [ ]Opponent submissions remain hidden until resolution.
+- [ ]Equal attack values award one point to each player.
+- [ ]Higher attack values award two points to the winner.
+- [ ]Exactly 10 rounds can be completed.
+- [ ]Match results persist after application restarts.
+- [ ]Online players receive real-time updates.
+- [ ]Matchmaking prevents duplicate player pairing.
+- [ ]Unit, integration and E2E tests pass.
+
+Final recommendation
+
+I would treat the Game Service as the central implementation priority, with the following separation:
+
+Layer | What belongs there
+Domain | Game rules, entities and invariants
+Application | Use cases and orchestration
+Infrastructure | Database, Redis and HTTP clients
+API | REST endpoints and WebSockets
+Schemas | Input and output validation
+
+This gives you a clean architecture without making every file responsible for too many things.
+
+The first files I would actually implement are:
+
+1. game-service/app/domain/entities/card.py
+2. game-service/app/domain/entities/hand.py
+3. game-service/app/domain/entities/player.py
+4. game-service/app/domain/entities/round.py
+5. game-service/app/domain/entities/match.py
+6. game-service/app/domain/rules/drawing.py
+7. game-service/app/domain/rules/battle.py
+8. game-service/app/domain/rules/scoring.py
+9. game-service/app/domain/rules/match.py
+
+Once these files and their tests work, you have the foundation of the entire game. The APIs, databases, WebSockets and matchmaking can then be built around a well-defined game engine.
