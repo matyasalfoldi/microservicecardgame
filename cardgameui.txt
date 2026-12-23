@@ -1,3 +1,6 @@
+NOTE: Only once the base is ready, probably in a different repository fully
+
+
 For your card game, I would recommend building a Python web UI with Streamlit or NiceGUI, while keeping your existing FastAPI microservices as the backend.
 
 Since you already have a microservice architecture, I would avoid putting game logic, statistics calculations, and UI code into one application. Instead, treat the UI as a separate client that communicates with your existing services through HTTP APIs (and WebSockets if you need real-time gameplay).

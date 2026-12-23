@@ -1,562 +1,601 @@
-For a two-player card battle game, I'd recommend starting with a small, event-driven-ready microservice architecture, but avoid splitting every game feature into its own service.
+Considering the complete Card Battle specification and the Python packages you've selected, I would revise the microservice architecture slightly.
 
-The important thing is to keep the game rules, card management, player sessions, and real-time communication cleanly separated.
+My recommendation is to use a modular monorepo with four independently deployable services, rather than starting with one large application and extracting services later.
 
-I'd use FastAPI + WebSockets + PostgreSQL + Redis.
+The important distinction is that the services should be independently deployable, but you don't need to introduce unnecessary infrastructure or complicated communication patterns.
 
-The game flow would look like this:
+I'd also avoid creating a separate API Gateway service initially. FastAPI can expose the public API through the Game Service, while the other services provide their own internal APIs.
+1. Recommended microservice architecture
 
-    Two players join a match.
+Game Clients
 
-    Each player draws cards into their hand.
+Online browser · Mobile · Local multiplayer
 
-    Each player selects one card and submits it to battle.
+Game Service / Public API
 
-    The server waits until both players have submitted.
+FastAPI · REST · WebSockets · Match lifecycle
 
-    The server resolves the battle.
+Player
 
-    Both players receive the result.
-
-    The next round begins.
-
-One important architectural decision: the server should be authoritative. Players submit their choices, but the server decides what cards were played and who won. Never trust a client to calculate the battle result.
-1. Recommended architecture
-
-I'd start with four logical services.
-
-Game clients
-
-Player 1 · Player 2
-
-API Gateway / Game API
-
-FastAPI · REST · WebSockets · Authentication
-
-Game Service
-
-Match lifecycle
-
-Rounds and battle rules
-
-Turn management
-
-Player Service
-
-Player profiles
-
-Authentication
-
-Statistics
-
-Card Service
-
-Card definitions
-
-Deck configuration
-
-Card metadata
-
-Matchmaking Service
-
-Match queues
-
-Player pairing
+Accounts · JWT · Profiles
 
 PostgreSQL
 
-Persistent state
+Card
+
+Definitions · Decks
+
+PostgreSQL
+
+Matchmaking
+
+Queues · Pairing
 
 Redis
 
-Live state · Pub/Sub
-What each service does
+Game Service Database
 
-Service
-	
+Matches · Rounds · Card instances · Scores · History
 
-Responsibility
+PostgreSQL
 
-Game
-	
+Redis
 
-Rules, turns, rounds, battles and match state
+Pub/Sub · WebSocket coordination · Temporary state
 
-Player
-	
+The four services:
 
-Accounts, profiles and player statistics
+    Game Service
 
-Card
-	
+    Player Service
 
-Card definitions, properties and deck configurations
+    Card Service
 
-Matchmaking
-	
+    Matchmaking Service
 
-Finding and pairing opponents
+Each service owns its own application code, database responsibilities, dependencies, Dockerfile and migrations where applicable.
+2. Responsibilities of each microservice
+Game Service
+Core service
 
-For the first version, I'd actually deploy only the Game API and keep the other three as internal modules. Extract them into independent services when you have a real reason to do so.
+This is the most important service. It owns the actual game engine.
 
-This avoids the complexity of distributed transactions and unnecessary network calls.
-2. Project structure
+Responsibilities:
 
-I'd organize the repository as a monorepo initially. Each service can eventually be extracted into its own repository or independently deployed container.
+    Match creation and lifecycle.
+
+    Local and online game modes.
+
+    Round management.
+
+    Automatic card drawing.
+
+    Player hands during matches.
+
+    Simultaneous card submissions.
+
+    Battle resolution based on card power.
+
+    Score calculation.
+
+    Match completion.
+
+    Game history.
+
+    WebSocket communication.
+
+Its internal architecture should look like:
 text
 
-card-game/
+game-service/
+└── app/
+    ├── api/
+    ├── domain/
+    ├── application/
+    ├── infrastructure/
+    └── schemas/
+
+Python packages:
+
+Package
+	
+
+Purpose
+
+FastAPI
+	
+
+REST and WebSocket API
+
+Pydantic
+	
+
+API validation and serialization
+
+SQLAlchemy
+	
+
+Database ORM
+
+Alembic
+	
+
+Database migrations
+
+asyncpg
+	
+
+Asynchronous PostgreSQL driver
+
+redis
+	
+
+Redis communication
+
+pydantic-settings
+	
+
+Configuration
+
+structlog
+	
+
+Structured logging
+
+tenacity
+	
+
+Retry handling
+
+The domain layer should use Python dataclasses and standard Python types rather than depending on these infrastructure packages.
+Player Service
+
+Responsibilities:
+
+    Player registration.
+
+    Login and authentication.
+
+    Password hashing.
+
+    JWT generation and validation.
+
+    Player profiles.
+
+    Player statistics.
+
+    Account management.
+
+Python packages:
+
+Package
+	
+
+Purpose
+
+FastAPI
+	
+
+Internal API
+
+SQLAlchemy
+	
+
+Player persistence
+
+Alembic
+	
+
+Player database migrations
+
+asyncpg
+	
+
+PostgreSQL
+
+PyJWT
+	
+
+JWT handling
+
+pwdlib
+	
+
+Password hashing
+
+Pydantic
+	
+
+Validation
+
+pydantic-settings
+	
+
+Configuration
+
+One important distinction: I'd use PyJWT for token handling, not implement JWT encoding and validation yourself.
+
+The Player Service is the authority on player identity.
+Card Service
+
+Responsibilities:
+
+    Card definitions.
+
+    Card power and metadata.
+
+    Card artwork references.
+
+    Player deck configurations.
+
+    Deck composition validation.
+
+    Deck editing.
+
+    Deck versioning.
+
+Python packages:
+
+Package
+	
+
+Purpose
+
+FastAPI
+	
+
+Internal API
+
+SQLAlchemy
+	
+
+Card and deck persistence
+
+Alembic
+	
+
+Database migrations
+
+asyncpg
+	
+
+PostgreSQL
+
+Pydantic
+	
+
+Validation
+
+pydantic-settings
+	
+
+Configuration
+
+An important architectural rule:
+
+The Card Service manages configured decks. The Game Service manages the actual cards during a match.
+
+When a match starts, the Game Service retrieves validated deck configurations and creates independent snapshots.
+Matchmaking Service
+
+Responsibilities:
+
+    Matchmaking queues.
+
+    Player availability.
+
+    Opponent selection.
+
+    Matchmaking timeouts.
+
+    Match creation requests.
+
+Python packages:
+
+Package
+	
+
+Purpose
+
+FastAPI
+	
+
+Matchmaking API
+
+redis
+	
+
+Queue management
+
+Pydantic
+	
+
+Request validation
+
+pydantic-settings
+	
+
+Configuration
+
+structlog
+	
+
+Logging
+
+This service does not need SQLAlchemy or Alembic initially.
+
+Redis is sufficient for temporary matchmaking state. If you later need persistent matchmaking history, you can introduce PostgreSQL.
+3. Recommended repository structure
+
+I'd use the following structure for the complete project.
+text
+
+card-battle/
 │
 ├── services/
 │   │
 │   ├── game-service/
 │   │   ├── app/
 │   │   │   ├── main.py
+│   │   │   ├── config.py
+│   │   │   │
 │   │   │   ├── api/
+│   │   │   │   ├── dependencies.py
 │   │   │   │   ├── routes/
 │   │   │   │   │   ├── matches.py
 │   │   │   │   │   ├── rounds.py
-│   │   │   │   │   └── cards.py
-│   │   │   │   └── websocket.py
+│   │   │   │   │   └── history.py
+│   │   │   │   └── websocket/
+│   │   │   │       ├── connection_manager.py
+│   │   │   │       └── match_events.py
+│   │   │   │
 │   │   │   ├── domain/
-│   │   │   │   ├── models.py
-│   │   │   │   ├── rules.py
-│   │   │   │   ├── battle.py
-│   │   │   │   └── state.py
-│   │   │   ├── services/
-│   │   │   │   ├── match_service.py
-│   │   │   │   ├── round_service.py
-│   │   │   │   └── battle_service.py
-│   │   │   ├── repositories/
-│   │   │   │   └── match_repository.py
+│   │   │   │   ├── entities/
+│   │   │   │   ├── enums.py
+│   │   │   │   ├── exceptions.py
+│   │   │   │   └── rules/
+│   │   │   │
+│   │   │   ├── application/
+│   │   │   │   ├── services/
+│   │   │   │   ├── commands/
+│   │   │   │   └── interfaces/
+│   │   │   │
 │   │   │   ├── infrastructure/
-│   │   │   │   ├── database.py
-│   │   │   │   └── redis.py
+│   │   │   │   ├── database/
+│   │   │   │   │   ├── models/
+│   │   │   │   │   ├── repositories/
+│   │   │   │   │   └── session.py
+│   │   │   │   ├── redis/
+│   │   │   │   └── clients/
+│   │   │   │
 │   │   │   └── schemas/
-│   │   │       ├── match.py
-│   │   │       └── card.py
-│   │   ├── tests/
+│   │   │
 │   │   ├── alembic/
+│   │   │   └── versions/
+│   │   ├── alembic.ini
+│   │   ├── tests/
 │   │   ├── Dockerfile
 │   │   └── requirements.txt
 │   │
 │   ├── player-service/
 │   │   ├── app/
+│   │   │   ├── main.py
+│   │   │   ├── api/
+│   │   │   ├── domain/
+│   │   │   ├── application/
+│   │   │   ├── infrastructure/
+│   │   │   └── schemas/
+│   │   ├── alembic/
+│   │   │   └── versions/
+│   │   ├── alembic.ini
 │   │   ├── tests/
-│   │   └── Dockerfile
+│   │   ├── Dockerfile
+│   │   └── requirements.txt
 │   │
 │   ├── card-service/
 │   │   ├── app/
+│   │   │   ├── main.py
+│   │   │   ├── api/
+│   │   │   ├── domain/
+│   │   │   ├── application/
+│   │   │   ├── infrastructure/
+│   │   │   └── schemas/
+│   │   ├── alembic/
+│   │   │   └── versions/
+│   │   ├── alembic.ini
 │   │   ├── tests/
-│   │   └── Dockerfile
+│   │   ├── Dockerfile
+│   │   └── requirements.txt
 │   │
 │   └── matchmaking-service/
 │       ├── app/
+│       │   ├── main.py
+│       │   ├── api/
+│       │   ├── domain/
+│       │   ├── application/
+│       │   ├── infrastructure/
+│       │   └── schemas/
 │       ├── tests/
-│       └── Dockerfile
+│       ├── Dockerfile
+│       └── requirements.txt
 │
 ├── shared/
 │   └── contracts/
 │       ├── events.py
-│       └── schemas.py
+│       ├── schemas.py
+│       └── enums.py
 │
 ├── infrastructure/
 │   ├── docker-compose.yml
-│   └── postgres/
+│   ├── postgres/
+│   └── redis/
+│
+├── tests/
+│   └── e2e/
 │
 ├── docs/
 │   ├── architecture.md
-│   └── game-rules.md
+│   ├── game-rules.md
+│   └── api-contracts.md
 │
+├── .env.example
+├── .gitignore
+├── pyproject.toml
 └── README.md
 
-The most important separation is between:
+Notice that each PostgreSQL-owning service has its own alembic/ directory and alembic.ini.
+4. How services should communicate
 
-    domain/: The actual game rules. No FastAPI, database, or Redis dependencies.
+I'd use HTTP for request-response communication and Redis Pub/Sub for real-time notifications.
 
-    services/: Application logic and orchestration.
-
-    repositories/: Database access.
-
-    api/: HTTP and WebSocket interfaces.
-
-    infrastructure/: External dependencies.
-
-This means you can test the entire battle system without running a web server or database.
-3. Game domain skeleton
-
-Let's define a basic game model.
-
-For illustration, assume:
-
-    Two players.
-
-    Each player has a hand of cards.
-
-    Each player submits one card per round.
-
-    Both cards are revealed when both players have submitted.
-
-    The higher-value card wins.
-
-    The winning player receives one point.
-
-You can replace these rules later.
-domain/models.py
-python
-
-from enum import Enum
-from pydantic import BaseModel
-from typing import Optional
-
-
-class MatchStatus(str, Enum):
-    WAITING = "waiting"
-    IN_PROGRESS = "in_progress"
-    FINISHED = "finished"
-
-
-class Card(BaseModel):
-    id: str
-    name: str
-    power: int
-
-
-class PlayerState(BaseModel):
-    player_id: str
-    hand: list[Card]
-    score: int = 0
-    submitted_card_id: Optional[str] = None
-
-
-class MatchState(BaseModel):
-    match_id: str
-    players: list[PlayerState]
-    round_number: int = 1
-    status: MatchStatus = MatchStatus.WAITING
-
-domain/battle.py
-
-This module contains the actual battle rules.
-python
-
-from .models import PlayerState
-
-
-def resolve_battle(
-    player1: PlayerState,
-    player2: PlayerState,
-) -> dict:
-
-    card1 = next(
-        c for c in player1.hand
-        if c.id == player1.submitted_card_id
-    )
-
-    card2 = next(
-        c for c in player2.hand
-        if c.id == player2.submitted_card_id
-    )
-
-    if card1.power > card2.power:
-        player1.score += 1
-        winner = player1.player_id
-
-    elif card2.power > card1.power:
-        player2.score += 1
-        winner = player2.player_id
-
-    else:
-        winner = None
-
-    player1.hand.remove(card1)
-    player2.hand.remove(card2)
-
-    player1.submitted_card_id = None
-    player2.submitted_card_id = None
-
-    return {
-        "winner": winner,
-        "player1_card": card1.model_dump(),
-        "player2_card": card2.model_dump(),
-        "player1_score": player1.score,
-        "player2_score": player2.score,
-    }
-
-This is deliberately simple. Later, you can implement special abilities, card combinations, elemental advantages, critical hits, and other rules without changing your API endpoints.
-domain/rules.py
-
-Keep game-specific rules configurable rather than scattering them throughout the code.
-python
-
-MAX_PLAYERS = 2
-CARDS_PER_TURN = 1
-INITIAL_HAND_SIZE = 5
-MAX_ROUNDS = 10
-
-These are illustrative settings, not assumptions about your final game.
-4. Game service API
-
-I'd expose the following REST endpoints:
-
-Method
+Operation
 	
 
-Endpoint
+Communication
+
+Player login
 	
 
-Purpose
+Game API → Player Service
 
-POST
+Retrieve player deck
 	
 
-/matches
+Game Service → Card Service
+
+Edit deck
 	
 
-Create a match
+Client → Card Service
 
-POST
+Create matchmaking request
 	
 
-/matches/{id}/join
+Client → Matchmaking
+
+Pair players
 	
 
-Join a match
+Matchmaking → Game Service
 
-GET
+Submit card
 	
 
-/matches/{id}
+Client → Game Service
+
+Resolve battle
 	
 
-Get match state
+Internal Game Service logic
 
-GET
+Notify players
 	
 
-/matches/{id}/hand
-	
+Game Service → Redis → WebSockets
 
-Get your own cards
+A few important details:
 
-POST
-	
+    The Game Service must never query the Card Service database directly.
 
-/matches/{id}/draw
-	
+    The Game Service must not ask the Card Service to validate individual card submissions.
 
-Draw a card
+    The Player Service should remain authoritative for player identity.
 
-POST
-	
+    The Game Service should own the match state and determine all battle results.
 
-/matches/{id}/play
-	
+For the simultaneous battle mechanic, the Game Service should persist both submissions and resolve the battle in a single transaction.
+5. Database ownership
 
-Submit a card
+Game PostgreSQL
 
-GET
-	
+Matches, rounds, match players, card instances, player hands, played cards, scores and game events.
 
-/matches/{id}/history
-	
+Player PostgreSQL
 
-Get battle history
+Accounts, password hashes, profiles, statistics and authentication-related data.
 
-POST
-	
+Card PostgreSQL
 
-/matches/{id}/leave
-	
+Card definitions, deck configurations, deck composition and metadata.
 
-Leave a match
+Matchmaking Redis
 
-Use WebSockets for live updates rather than making clients repeatedly poll the API.
-schemas/match.py
-python
+Queue entries, temporary availability and matchmaking state.
 
-from pydantic import BaseModel
+For development, you can run three separate PostgreSQL databases inside one PostgreSQL server/container.
 
+That provides logical ownership without needing three separate database servers.
+6. Python dependency management
 
-class PlayCardRequest(BaseModel):
-    card_id: str
+I'd make one additional change to your original package setup.
 
+Instead of maintaining three slightly different dependency lists manually, use pyproject.toml for shared development tooling and separate requirements.txt files for each service.
 
-class DrawCardResponse(BaseModel):
-    card_id: str
-    remaining_cards: int
+For example:
 
-api/routes/matches.py
-python
+Game Service
+text
 
-from fastapi import APIRouter, HTTPException
+fastapi[standard]
+sqlalchemy
+alembic
+asyncpg
+pydantic-settings
+redis
+httpx
+PyJWT
+structlog
+tenacity
 
-router = APIRouter(prefix="/matches", tags=["Matches"])
+Player Service
+text
 
+fastapi[standard]
+sqlalchemy
+alembic
+asyncpg
+pydantic-settings
+PyJWT
+pwdlib[argon2]
+structlog
 
-@router.post("/")
-async def create_match():
-    # Delegate to MatchService
-    return {"message": "Match created"}
+Card Service
+text
 
+fastapi[standard]
+sqlalchemy
+alembic
+asyncpg
+pydantic-settings
+structlog
 
-@router.get("/{match_id}")
-async def get_match(match_id: str):
-    # Delegate to MatchService
-    return {"match_id": match_id, "status": "waiting"}
+Matchmaking Service
+text
 
+fastapi[standard]
+redis
+pydantic-settings
+structlog
+httpx
 
-@router.post("/{match_id}/play")
-async def play_card(match_id: str):
-    # Validate player and card
-    # Submit card
-    # Resolve battle if both players submitted
-    return {"message": "Card submitted"}
+Development dependencies in the root pyproject.toml:
+toml
 
-The endpoint examples are placeholders. The actual implementation should call your application services, not contain the game logic itself.
-api/websocket.py
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "ruff",
+    "mypy",
+]
 
-WebSockets provide real-time updates.
-python
+This keeps production dependencies independent while maintaining consistent development tooling.
 
-from fastapi import APIRouter, WebSocket
+One important detail: pin dependency versions and use a lockfile for reproducible builds.
+7. Docker deployment structure
 
-router = APIRouter()
-
-
-@router.websocket("/ws/matches/{match_id}")
-async def match_socket(
-    websocket: WebSocket,
-    match_id: str,
-):
-    await websocket.accept()
-
-    try:
-        while True:
-            message = await websocket.receive_json()
-
-            # Handle incoming messages
-            # Validate player identity
-            # Forward to the appropriate game service
-
-    except Exception:
-        await websocket.close()
-
-For production, authentication should happen before accepting the connection, and the WebSocket handler should delegate to the same application services as your REST endpoints.
-5. Real-time game flow
-
-I'd use REST for commands that create or change state, and WebSockets for notifying players of state changes.
-
-Example round lifecycle
-
-    Player 1 draws a card
-
-    Server validates the draw and updates the hand.
-
-    Player 2 draws a card
-
-    Server updates Player 2's hand.
-
-    Both players submit a card
-
-    Cards remain hidden until both submissions are accepted.
-
-    Server resolves the battle
-
-    The game engine determines the winner and updates scores.
-
-    WebSocket broadcasts the result
-
-    Both clients receive the revealed cards and score.
-
-    Next round starts
-
-    The server checks whether the match has finished.
-
-Example messages:
-
-Client to server:
-json
-
-{
-  "type": "play_card",
-  "match_id": "match-123",
-  "card_id": "card-456"
-}
-
-Server to both players:
-json
-
-{
-  "type": "battle_resolved",
-  "round": 3,
-  "result": {
-    "winner": "player-1",
-    "player1_card": "card-456",
-    "player2_card": "card-789"
-  },
-  "scores": {
-    "player-1": 2,
-    "player-2": 1
-  }
-}
-
-The actual server should send each player a different view of the match state when information is private. Never broadcast either player's hand to the other player.
-6. Database design
-
-I'd use PostgreSQL as the source of truth.
-
-For this game, you don't need a complicated database schema.
-
-I'd start with these tables:
-
-players
-
-id · username · created_at
-
-matches
-
-id · status · round_number · created_at · finished_at
-
-match_players
-
-match_id · player_id · score · position
-
-cards
-
-id · name · power · description · metadata
-
-player_cards
-
-match_id · player_id · card_id · location · drawn_at
-
-rounds
-
-id · match_id · round_number · status · winner_id
-
-played_cards
-
-round_id · player_id · card_id · submitted_at
-
-A few important considerations:
-
-    A card in a player's hand must belong to that player in that match.
-
-    A card can only be played once unless your rules explicitly allow otherwise.
-
-    Each player can submit only one card per round.
-
-    The server must validate all these conditions.
-
-    Keep a battle history so completed rounds can be replayed or inspected.
-
-Important: When both players submit a card, resolving the battle must be an atomic operation. Use a database transaction and locking or optimistic concurrency control so that two simultaneous requests cannot resolve the same round twice.
-
-Also, don't store live player hands in Redis as your only source of truth. PostgreSQL should preserve the game state; Redis can be used as a performance optimization.
-7. Infrastructure
-
-For development, I'd use Docker Compose with PostgreSQL and Redis.
-infrastructure/docker-compose.yml
+Your Docker Compose file should start the four services and their infrastructure independently.
 yaml
 
 services:
@@ -566,1650 +605,241 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://game:password@postgres:5432/cardgame
-      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: ${GAME_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      PLAYER_SERVICE_URL: http://player-service:8000
+      CARD_SERVICE_URL: http://card-service:8000
     depends_on:
-      - postgres
+      - game-db
       - redis
 
-  postgres:
-    image: postgres:17
+  player-service:
+    build: ../services/player-service
     environment:
-      POSTGRES_USER: game
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: cardgame
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7
-    ports:
-      - "6379:6379"
-
-volumes:
-  postgres_data:
-
-For production, use secrets instead of the example credentials, health checks, persistent backups, and restricted database/network access.
-How I'd use Redis
-
-Initially, only use it for:
-
-    Tracking active WebSocket connections.
-
-    Broadcasting match events between multiple game-service instances.
-
-    Temporary matchmaking queues.
-
-    Optional caching.
-
-You don't need Celery yet. A card battle is usually short-lived and doesn't require background processing.
-8. Development roadmap
-
-I'd develop this in stages. The goal is to have a playable game as early as possible, then progressively introduce production architecture.
-
-    Phase 1 – Game engine
-    First priority
-
-    Build:
-
-        Card model.
-
-        Player model.
-
-        Match model.
-
-        Deck management.
-
-        Drawing cards.
-
-        Playing cards.
-
-        Battle resolution.
-
-        Score calculation.
-
-    Deliverable: A fully working game engine running without FastAPI or a database.
-
-    Phase 2 – REST API
-
-    Build:
-
-        FastAPI application.
-
-        Match creation.
-
-        Player joining.
-
-        Card drawing endpoints.
-
-        Card submission endpoints.
-
-        Match status endpoint.
-
-        Input validation and error handling.
-
-    Deliverable: Two players can play using API requests.
-
-    Phase 3 – Persistence
-
-    Build:
-
-        PostgreSQL integration.
-
-        SQLAlchemy models.
-
-        Alembic migrations.
-
-        Match persistence.
-
-        Player hand persistence.
-
-        Battle history.
-
-        Transaction-safe round resolution.
-
-    Deliverable: Games survive application restarts.
-
-    Phase 4 – Real-time communication
-
-    Build:
-
-        WebSocket connections.
-
-        Player authentication.
-
-        Match subscriptions.
-
-        Battle result broadcasting.
-
-        Reconnection handling.
-
-        Private player state updates.
-
-    Deliverable: Both players see the battle unfold in real time.
-
-    Phase 5 – Multiplayer infrastructure
-
-    Build:
-
-        Matchmaking.
-
-        Redis Pub/Sub.
-
-        Multiple game-service instances.
-
-        Player disconnection handling.
-
-        Match timeouts.
-
-        Idempotent game commands.
-
-    Deliverable: Multiple matches can run simultaneously across multiple application instances.
-
-    Phase 6 – Production readiness
-
-    Build:
-
-        JWT authentication.
-
-        Structured logging.
-
-        Prometheus metrics.
-
-        OpenTelemetry tracing.
-
-        Rate limiting.
-
-        Automated tests.
-
-        Docker deployment.
-
-        CI/CD pipeline.
-
-    Deliverable: A deployable and observable production application.
-
-    Phase 7 – Additional game features
-
-    Build:
-
-        Player statistics.
-
-        Rankings and leaderboards.
-
-        Match history.
-
-        Spectator mode.
-
-        More complex card mechanics.
-
-        Game replays.
-
-        Seasonal progression.
-
-    Deliverable: A more complete multiplayer game platform.
-
-9. Testing strategy
-
-I would put considerable effort into testing the game engine.
-
-Especially test:
-
-Scenario
-	
-
-Expected behavior
-
-Both players play valid cards
-	
-
-Battle resolves
-
-Player plays nonexistent card
-	
-
-Rejected
-
-Player plays another player's card
-	
-
-Rejected
-
-Player submits twice
-	
-
-Second submission rejected
-
-One player disconnects
-	
-
-Match remains recoverable
-
-Both submit simultaneously
-	
-
-Exactly one battle resolution
-
-Same request is retried
-	
-
-No duplicate card consumption
-
-Deck is empty
-	
-
-Correct game-specific behavior
-
-Match is finished
-	
-
-Further plays rejected
-
-I'd use:
-
-    pytest for unit and integration tests.
-
-    pytest-asyncio for asynchronous tests.
-
-    Testcontainers or Docker Compose for PostgreSQL and Redis integration tests.
-
-A particularly valuable test is simulating two simultaneous card submissions. This catches a class of bugs that ordinary sequential tests won't detect.
-10. My final architectural recommendation
-
-There is one thing I'd change from the initial four-service diagram: I wouldn't deploy four independent services on day one.
-
-I'd start with this:
-
-Initial deployment
-Recommended
-
-Game API
-
-FastAPI · REST · WebSockets
-
-Game engine
-
-Player management
-
-Card management
-
-PostgreSQL
-
-Persistent state
-
-Redis
-
-Live communication
-
-Later, when necessary, extract:
-
-    Player management into Player Service.
-
-    Card management into Card Service.
-
-    Matchmaking into Matchmaking Service.
-
-This gives you a modular monolith initially, with clear boundaries for future microservices.
-
-It also avoids introducing distributed transactions, network failures between services, and deployment complexity before you actually need them.
-11. A few decisions I'd like to establish before implementing the full game
-
-There are some game mechanics that will influence the architecture quite significantly.
-
-1. How do players draw cards?
-Automatically at the beginning of each round
-Players manually draw cards
-Both options, depending on game rules
-
-2. How does the battle work?
-Both players secretly select a card, then reveal simultaneously
-Players take turns playing cards
-Real-time battle, with a time limit
-
-3. How will players connect?
-Online multiplayer, two different devices
-Local multiplayer, same device
-Both online and local
-
-4. How are cards distributed?
-Both players draw from one shared deck
-Each player has their own deck
-Each player has a predefined hand
-
-5. What determines the battle winner?
-Higher card power wins
-Card abilities and special effects determine the result
-Combination of card values, abilities and other rules
-Something else
-
-With these decisions, we can build a concrete implementation with the database schema, SQLAlchemy models, FastAPI endpoints, WebSocket events, game engine, Docker setup and automated tests.
-
-My main goal would be to make the game engine independent of the infrastructure, so you can change databases, add microservices, or scale WebSocket connections without rewriting the actual card game.
-
-Use these game design decisions to develop the full FastAPI game architecture and implementation skeleton:
-Drawing: automatic
-Battle: simultaneous
-Connection: both
-Deck: individual
-Battle rules: power
-Card Battle – Full FastAPI architecture and implementation plan
-
-Based on your decisions, I'd build this as a server-authoritative, turn-based card game with simultaneous card reveals, supporting both online multiplayer and local multiplayer.
-
-The important distinction is that local multiplayer should use exactly the same game engine as online multiplayer. Only the transport and presentation layer should differ.
-1. Final game specification
-
-Players
-
-2 players
-
-Game mode
-
-Local + online
-
-Card drawing
-
-Automatic
-
-Decks
-
-Individual
-
-Battle
-
-Simultaneous reveal
-
-Winner
-
-Higher power
-
-Example game round
-
-Player 1
-
-8
-
-Power
-
-Player 2 
-5
-
-Power
-Player 1 wins the round
-
-Illustrative card values and artwork.
-Proposed game rules
-
-I'll use these as initial implementation defaults, which can be adjusted:
-
-    Each player owns an independent deck.
-
-    Each deck is shuffled independently when a match starts.
-
-    Each player automatically draws one card at the beginning of each round.
-
-    Players privately select one card from their hand.
-
-    The server waits until both players have committed their selections.
-
-    Both cards are revealed simultaneously.
-
-    The higher power card wins one point.
-
-    Equal power results in a draw, with no points awarded.
-
-    Played cards are discarded.
-
-    The game ends after the configured number of rounds or when the decks can no longer support another round.
-
-I'd initially configure five cards per deck and ten rounds, but keep both configurable.
-2. Architecture
-
-I'd organize the system into three layers:
-
-    Domain: game rules and state transitions.
-
-    Application: use cases such as starting matches, drawing cards and resolving battles.
-
-    Infrastructure: PostgreSQL, Redis, FastAPI, WebSockets and networking.
-
-Clients
-
-Online browser / Mobile / Local device
-
-FastAPI Game Server
-
-REST API · WebSockets · Authentication
-
-Application Layer
-
-Match Manager
-
-Round Manager
-
-Deck Manager
-
-Battle Manager
-
-Domain / Game Engine
-
-Card rules · Deck rules · Round resolution · Scoring
-
-PostgreSQL
-
-Permanent game state
-
-Redis
-
-Live connections and events
-3. Repository structure
-
-I'd use a modular monolith for the first implementation. It has service boundaries internally but runs as one deployable application.
-text
-
-card-battle/
-│
-├── app/
-│   ├── main.py
-│   │
-│   ├── api/
-│   │   ├── dependencies.py
-│   │   ├── routes/
-│   │   │   ├── auth.py
-│   │   │   ├── matches.py
-│   │   │   ├── players.py
-│   │   │   ├── decks.py
-│   │   │   └── history.py
-│   │   └── websocket/
-│   │       ├── connection_manager.py
-│   │       └── match_events.py
-│   │
-│   ├── domain/
-│   │   ├── entities/
-│   │   │   ├── card.py
-│   │   │   ├── deck.py
-│   │   │   ├── player.py
-│   │   │   ├── match.py
-│   │   │   └── round.py
-│   │   ├── enums.py
-│   │   ├── exceptions.py
-│   │   └── rules/
-│   │       ├── deck_rules.py
-│   │       └── battle_rules.py
-│   │
-│   ├── application/
-│   │   ├── services/
-│   │   │   ├── match_service.py
-│   │   │   ├── round_service.py
-│   │   │   ├── deck_service.py
-│   │   │   └── battle_service.py
-│   │   ├── commands/
-│   │   │   ├── create_match.py
-│   │   │   ├── join_match.py
-│   │   │   └── play_card.py
-│   │   └── dto/
-│   │       ├── match_dto.py
-│   │       └── battle_dto.py
-│   │
-│   ├── infrastructure/
-│   │   ├── database/
-│   │   │   ├── session.py
-│   │   │   ├── models.py
-│   │   │   └── repositories/
-│   │   ├── redis/
-│   │   │   └── client.py
-│   │   ├── security/
-│   │   │   └── jwt.py
-│   │   └── config.py
-│   │
-│   └── schemas/
-│       ├── card.py
-│       ├── match.py
-│       └── player.py
-│
-├── migrations/
-├── tests/
-│   ├── unit/
-│   ├── integration/
-│   └── e2e/
-│
-├── scripts/
-│   └── seed_cards.py
-│
-├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-└── .env.example
-
-The domain directory should not import FastAPI, SQLAlchemy, Redis or Pydantic. Keep the actual game rules framework-independent.
-4. Core game implementation
-
-Let's implement the most important part first: the game engine.
-
-I'd use Python dataclasses for domain entities. This avoids coupling game logic to Pydantic or SQLAlchemy.
-domain/enums.py
-python
-
-from enum import Enum
-
-
-class MatchMode(str, Enum):
-    ONLINE = "online"
-    LOCAL = "local"
-
-
-class MatchStatus(str, Enum):
-    WAITING = "waiting"
-    IN_PROGRESS = "in_progress"
-    FINISHED = "finished"
-
-
-class RoundStatus(str, Enum):
-    DRAWING = "drawing"
-    PLAYING = "playing"
-    RESOLVED = "resolved"
-
-
-class CardLocation(str, Enum):
-    DECK = "deck"
-    HAND = "hand"
-    PLAYED = "played"
-    DISCARD = "discard"
-
-domain/entities/card.py
-python
-
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class Card:
-    id: str
-    name: str
-    power: int
-    description: str = ""
-
-domain/entities/player.py
-python
-
-from dataclasses import dataclass, field
-from .card import Card
-
-
-@dataclass
-class Player:
-    id: str
-    username: str
-    deck: list[Card] = field(default_factory=list)
-    hand: list[Card] = field(default_factory=list)
-    discard: list[Card] = field(default_factory=list)
-    score: int = 0
-
-domain/entities/round.py
-python
-
-from dataclasses import dataclass
-from typing import Optional
-
-
-@dataclass
-class Round:
-    number: int
-    status: str = "drawing"
-
-    # These are server-side selections.
-    submissions: dict[str, str] = None
-
-    winner_id: Optional[str] = None
-
-    def __post_init__(self):
-        if self.submissions is None:
-            self.submissions = {}
-
-domain/entities/match.py
-python
-
-from dataclasses import dataclass, field
-from .player import Player
-from .round import Round
-
-
-@dataclass
-class Match:
-    id: str
-    mode: str
-    players: list[Player]
-    current_round: int = 0
-    status: str = "waiting"
-    rounds: list[Round] = field(default_factory=list)
-
-5. Implement the game rules
-domain/rules/deck_rules.py
-
-Each player gets an independent shuffled deck.
-python
-
-import random
-
-from app.domain.entities.card import Card
-
-
-def shuffle_deck(cards: list[Card]) -> list[Card]:
-    shuffled = cards.copy()
-    random.SystemRandom().shuffle(shuffled)
-    return shuffled
-
-
-def draw_card(deck: list[Card]) -> Card:
-    if not deck:
-        raise ValueError("Deck is empty")
-
-    return deck.pop(0)
-
-For reproducible unit tests, you can inject a deterministic random generator rather than relying on random shuffling.
-domain/rules/battle_rules.py
-python
-
-from dataclasses import dataclass
-from typing import Optional
-
-from app.domain.entities.card import Card
-
-
-@dataclass(frozen=True)
-class BattleResult:
-    winner_id: Optional[str]
-    player1_card: Card
-    player2_card: Card
-    player1_points: int
-    player2_points: int
-
-
-def resolve_battle(
-    player1_id: str,
-    player1_card: Card,
-    player2_id: str,
-    player2_card: Card,
-) -> BattleResult:
-
-    if player1_card.power > player2_card.power:
-        winner = player1_id
-        p1_points, p2_points = 1, 0
-
-    elif player2_card.power > player1_card.power:
-        winner = player2_id
-        p1_points, p2_points = 0, 1
-
-    else:
-        winner = None
-        p1_points, p2_points = 0, 0
-
-    return BattleResult(
-        winner_id=winner,
-        player1_card=player1_card,
-        player2_card=player2_card,
-        player1_points=p1_points,
-        player2_points=p2_points,
-    )
-
-Notice that this function doesn't modify player state or communicate with a database. It simply evaluates two cards.
-
-This makes it very easy to test.
-6. Application services
-
-The application services orchestrate the domain rules.
-application/services/round_service.py
-
-This is the most important application service.
-python
-
-class RoundService:
-
-    def start_round(self, match):
-        if match.status != "in_progress":
-            raise ValueError("Match is not active")
-
-        if len(match.rounds) >= 10:
-            raise ValueError("Maximum rounds reached")
-
-        # Automatically draw one card for each player.
-        for player in match.players:
-            if not player.deck:
-                raise ValueError("A player's deck is empty")
-
-            card = player.deck.pop(0)
-            player.hand.append(card)
-
-        match.current_round += 1
-
-        from app.domain.entities.round import Round
-
-        current = Round(
-            number=match.current_round,
-            status="playing"
-        )
-
-        match.rounds.append(current)
-
-        return current
-
-    def submit_card(self, match, player_id, card_id):
-        current = match.rounds[-1]
-
-        if current.status != "playing":
-            raise ValueError("Round is not accepting cards")
-
-        if player_id not in [p.id for p in match.players]:
-            raise ValueError("Player is not part of this match")
-
-        if player_id in current.submissions:
-            raise ValueError("Player already submitted a card")
-
-        player = next(
-            p for p in match.players if p.id == player_id
-        )
-
-        if card_id not in [c.id for c in player.hand]:
-            raise ValueError("Card is not in player's hand")
-
-        current.submissions[player_id] = card_id
-
-        # Do not reveal anything until both players have submitted.
-        if len(current.submissions) < 2:
-            return {
-                "status": "waiting_for_opponent"
-            }
-
-        return {
-            "status": "ready_to_resolve"
-        }
-
-The service deliberately separates submission from battle resolution. In production, both actions will be coordinated inside one transactional application operation.
-application/services/battle_service.py
-python
-
-from app.domain.rules.battle_rules import resolve_battle
-
-
-class BattleService:
-
-    def resolve(self, match):
-
-        current = match.rounds[-1]
-
-        if len(current.submissions) != 2:
-            raise ValueError("Both players must submit")
-
-        player1, player2 = match.players
-
-        card1_id = current.submissions[player1.id]
-        card2_id = current.submissions[player2.id]
-
-        card1 = next(
-            c for c in player1.hand if c.id == card1_id
-        )
-
-        card2 = next(
-            c for c in player2.hand if c.id == card2_id
-        )
-
-        result = resolve_battle(
-            player1.id,
-            card1,
-            player2.id,
-            card2
-        )
-
-        player1.hand.remove(card1)
-        player2.hand.remove(card2)
-
-        player1.discard.append(card1)
-        player2.discard.append(card2)
-
-        player1.score += result.player1_points
-        player2.score += result.player2_points
-
-        current.winner_id = result.winner_id
-        current.status = "resolved"
-
-        return result
-
-This gives you a working game engine skeleton. Before exposing it to clients, add checks for match membership, card ownership, duplicate commands and transaction safety at the application boundary.
-7. FastAPI REST API
-
-Now expose the game engine through FastAPI.
-
-I'd use REST for commands and WebSockets for notifications.
-API endpoints
-
-Method
-	
-
-Endpoint
-	
-
-Purpose
-
-POST
-	
-
-/api/v1/matches
-	
-
-Create match
-
-POST
-	
-
-/api/v1/matches/{id}/join
-	
-
-Join match
-
-POST
-	
-
-/api/v1/matches/{id}/start
-	
-
-Start match
-
-GET
-	
-
-/api/v1/matches/{id}
-	
-
-Get match state
-
-GET
-	
-
-/api/v1/matches/{id}/hand
-	
-
-Get own hand
-
-POST
-	
-
-/api/v1/matches/{id}/play
-	
-
-Submit card
-
-GET
-	
-
-/api/v1/matches/{id}/history
-	
-
-Get battle history
-
-POST
-	
-
-/api/v1/matches/{id}/leave
-	
-
-Leave match
-schemas/match.py
-python
-
-from pydantic import BaseModel
-from typing import Literal
-
-
-class CreateMatchRequest(BaseModel):
-    mode: Literal["online", "local"]
-
-
-class JoinMatchRequest(BaseModel):
-    match_code: str
-
-
-class PlayCardRequest(BaseModel):
-    card_id: str
-
-
-class MatchResponse(BaseModel):
-    match_id: str
-    status: str
-    current_round: int
-
-api/routes/matches.py
-python
-
-from fastapi import APIRouter, Depends, HTTPException
-
-from app.schemas.match import (
-    CreateMatchRequest,
-    PlayCardRequest,
-)
-
-router = APIRouter(prefix="/matches", tags=["Matches"])
-
-
-@router.post("/")
-async def create_match(request: CreateMatchRequest):
-    # Call MatchService.create_match()
-    return {
-        "message": "Match created",
-        "mode": request.mode
-    }
-
-
-@router.post("/{match_id}/start")
-async def start_match(match_id: str):
-    # Authenticate player and start match.
-    return {"status": "started"}
-
-
-@router.get("/{match_id}")
-async def get_match(match_id: str):
-    # Return player-specific match state.
-    return {"match_id": match_id}
-
-
-@router.get("/{match_id}/hand")
-async def get_hand(match_id: str):
-    # Return only the authenticated player's hand.
-    return {"cards": []}
-
-
-@router.post("/{match_id}/play")
-async def play_card(
-    match_id: str,
-    request: PlayCardRequest,
-):
-    # Submit card through the application service.
-    return {
-        "status": "submitted",
-        "match_id": match_id
-    }
-
-These are endpoint contracts and placeholders, not complete persistence-backed handlers yet. The authentication dependency should identify the player from a verified token or local-game seat, never from an arbitrary player_id supplied in the request.
-main.py
-python
-
-from fastapi import FastAPI
-
-from app.api.routes import matches
-
-app = FastAPI(
-    title="Card Battle API",
-    version="1.0.0",
-)
-
-app.include_router(
-    matches.router,
-    prefix="/api/v1"
-)
-
-
-@app.get("/health")
-async def health():
-    return {"status": "healthy"}
-
-8. WebSocket architecture
-
-For online games, WebSockets are important because both players need to receive battle updates immediately.
-
-I'd define a small event protocol.
-Client events
-
-Event
-	
-
-Meaning
-
-match.subscribe
-	
-
-Subscribe to a match
-
-card.play
-	
-
-Submit a card
-
-player.ready
-	
-
-Player is ready
-
-player.leave
-	
-
-Player leaves
-Server events
-
-Event
-	
-
-Meaning
-
-match.started
-	
-
-Match started
-
-round.started
-	
-
-New round and automatic draw
-
-card.submitted
-	
-
-Opponent has submitted
-
-battle.resolved
-	
-
-Both cards revealed
-
-match.updated
-	
-
-Score or state changed
-
-match.finished
-	
-
-Match ended
-
-player.disconnected
-	
-
-Player disconnected
-
-Example:
-json
-
-{
-  "event": "card.submitted",
-  "data": {
-    "round": 3,
-    "waiting_for_opponent": true
-  }
-}
-
-Notice that this event doesn't contain the card ID. The opponent should not learn which card was selected before the reveal.
-api/websocket/connection_manager.py
-python
-
-from collections import defaultdict
-from fastapi import WebSocket
-
-
-class ConnectionManager:
-
-    def __init__(self):
-        self.connections = defaultdict(dict)
-
-    async def connect(
-        self,
-        match_id: str,
-        player_id: str,
-        websocket: WebSocket
-    ):
-        await websocket.accept()
-
-        self.connections[match_id][player_id] = websocket
-
-    def disconnect(self, match_id, player_id):
-        self.connections[match_id].pop(player_id, None)
-
-    async def send_to_player(
-        self,
-        match_id,
-        player_id,
-        message
-    ):
-        connection = self.connections[match_id].get(player_id)
-
-        if connection:
-            await connection.send_json(message)
-
-    async def broadcast(self, match_id, message):
-        for connection in list(
-            self.connections[match_id].values()
-        ):
-            await connection.send_json(message)
-
-This is sufficient for a single server instance during development.
-
-For production with multiple instances, use Redis Pub/Sub or another cross-instance event mechanism. Also implement connection cleanup, reconnection, heartbeat handling and delivery failure handling.
-9. Local and online multiplayer
-
-This is an important architectural decision.
-
-Don't create two separate game engines.
-
-Instead, create two different ways of accessing the same match.
-
-Shared Game Engine
-
-Same rules, same deck logic, same battle resolution
-
-Online mode
-
-    Two separate clients
-
-    Two player identities
-
-    WebSocket updates
-
-    Server-controlled reveals
-
-Local mode
-
-    One device
-
-    Two player seats
-
-    Shared game session
-
-    Separate private selections
-
-For local mode, I would make the backend manage two independent player seats.
-
-The local client would:
-
-    Show Player 1's hand.
-
-    Allow Player 1 to select a card.
-
-    Hide Player 1's hand.
-
-    Show Player 2's hand.
-
-    Allow Player 2 to select a card.
-
-    Reveal both cards.
-
-The local client should not receive Player 2's selection before the reveal, even though both players use the same device.
-
-For a casual local game, this is mainly a privacy and fair-play measure rather than strong protection against someone inspecting the device's memory.
-10. PostgreSQL database implementation
-
-I'd use SQLAlchemy 2.0 with asynchronous PostgreSQL access.
-
-Install:
-bash
-
-pip install sqlalchemy alembic asyncpg
-
-Database entities
-
-I'd use the following relational model:
-
-Table
-	
-
-Important fields
-
-players
-	
-
-id, username, created_at
-
-cards
-	
-
-id, name, power, description
-
-decks
-	
-
-id, player_id, name
-
-deck_cards
-	
-
-id, deck_id, card_id, position
-
-matches
-	
-
-id, mode, status, round_number
-
-match_players
-	
-
-match_id, player_id, seat, score
-
-match_decks
-	
-
-match_id, player_id, deck_snapshot
-
-rounds
-	
-
-id, match_id, round_number, status
-
-player_hands
-	
-
-match_id, player_id, card_instance_id
-
-played_cards
-	
-
-round_id, player_id, card_instance_id
-
-game_events
-	
-
-id, match_id, sequence, event_type, payload
-
-One design detail is particularly important: snapshot the deck when a match starts.
-
-Otherwise, a player changing their deck during an active match could change the contents of an ongoing game.
-
-I'd also distinguish card definitions from card instances:
-
-    cards: What a card is, such as Dragon with power 8.
-
-    card_instances: A particular copy of that card belonging to a particular match/player.
-
-This makes it possible to have several copies of the same card in a deck.
-Example SQLAlchemy model
-
-infrastructure/database/models.py
-python
-
-import uuid
-
-from sqlalchemy import (
-    String,
-    Integer,
-    ForeignKey,
-    Enum,
-)
-from sqlalchemy.orm import (
-    DeclarativeBase,
-    Mapped,
-    mapped_column,
-)
-
-from app.domain.enums import MatchStatus
-
-
-class Base(DeclarativeBase):
-    pass
-
-
-class PlayerModel(Base):
-    __tablename__ = "players"
-
-    id: Mapped[str] = mapped_column(
-        String(36),
-        primary_key=True,
-        default=lambda: str(uuid.uuid4())
-    )
-
-    username: Mapped[str] = mapped_column(
-        String(50),
-        unique=True
-    )
-
-
-class CardModel(Base):
-    __tablename__ = "cards"
-
-    id: Mapped[str] = mapped_column(
-        String(36),
-        primary_key=True
-    )
-
-    name: Mapped[str] = mapped_column(String(100))
-    power: Mapped[int] = mapped_column(Integer)
-
-
-class MatchModel(Base):
-    __tablename__ = "matches"
-
-    id: Mapped[str] = mapped_column(
-        String(36),
-        primary_key=True
-    )
-
-    status: Mapped[MatchStatus] = mapped_column(
-        Enum(MatchStatus)
-    )
-
-    round_number: Mapped[int] = mapped_column(
-        Integer,
-        default=0
-    )
-
-This is the beginning of the persistence layer. You'll also need models and constraints for match seats, deck snapshots, card instances, submissions and event history.
-Important concurrency protection
-
-When a player submits a card:
-
-    Start a database transaction.
-
-    Lock the relevant match/round record.
-
-    Check that the round is active.
-
-    Check that the player hasn't already submitted.
-
-    Verify the card belongs to their hand.
-
-    Record the submission.
-
-    If both submissions exist, resolve the battle exactly once.
-
-    Persist the scores, card movements and result event.
-
-    Commit.
-
-    Publish notifications after the commit.
-
-Use a unique constraint on (round_id, player_id) in played_cards, and an idempotency key for retried client commands.
-
-This is essential when two requests arrive almost simultaneously.
-11. Dependencies and installation
-
-For the initial implementation, I'd use the following requirements.txt:
-text
-
-fastapi[standard]
-sqlalchemy
-alembic
-asyncpg
-pydantic-settings
-httpx
-redis
-pyjwt
-structlog
-prometheus-client
-tenacity
-
-Development dependencies:
-bash
-
-pip install pytest pytest-asyncio pytest-cov ruff
-
-I would not install Celery yet. The game is interactive and event-driven; you don't need a distributed background task system just to resolve battles.
-.env.example
-env
-
-APP_NAME=card-battle
-ENVIRONMENT=development
-
-DATABASE_URL=postgresql+asyncpg://game:password@localhost:5432/cardgame
-
-REDIS_URL=redis://localhost:6379/0
-
-JWT_SECRET=replace-this-secret
-JWT_ALGORITHM=HS256
-
-INITIAL_HAND_SIZE=5
-DECK_SIZE=15
-MAX_ROUNDS=10
-
-docker-compose.yml
-yaml
-
-services:
-  api:
-    build: .
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
+      DATABASE_URL: ${PLAYER_DATABASE_URL}
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_started
+      - player-db
 
-  postgres:
-    image: postgres:17
+  card-service:
+    build: ../services/card-service
     environment:
-      POSTGRES_USER: game
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: cardgame
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U game -d cardgame"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      DATABASE_URL: ${CARD_DATABASE_URL}
+    depends_on:
+      - card-db
+
+  matchmaking-service:
+    build: ../services/matchmaking-service
+    environment:
+      REDIS_URL: ${REDIS_URL}
+      GAME_SERVICE_URL: http://game-service:8000
+    depends_on:
+      - redis
+
+  game-db:
+    image: postgres:17
+
+  player-db:
+    image: postgres:17
+
+  card-db:
+    image: postgres:17
 
   redis:
     image: redis:7
-    volumes:
-      - redis_data:/data
 
-volumes:
-  postgres_data:
-  redis_data:
+This is a structural example; add database credentials, volumes, health checks and migrations before relying on it.
+8. Implementation order
 
-Dockerfile
-dockerfile
-
-FROM python:3.12-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-
-Run the application:
-bash
-
-docker compose up --build
-
-Open:
-
-    API: http://localhost:8000
-
-    Swagger: http://localhost:8000/docs
-
-    Health: http://localhost:8000/health
-
-12. Complete development roadmap
-
-I'd implement this in the following order.
+I would implement the services in this order:
 
 Phase
 	
 
-Deliverable
+Service
 	
 
-Priority
+Deliverable
 
 1
 	
 
-Card and game domain
+Card
 	
 
-Critical
+Card definitions and deck management
 
 2
 	
 
-Deck creation and shuffling
+Player
 	
 
-Critical
+Registration, authentication and profiles
 
 3
 	
 
-Automatic drawing and hand management
+Game
 	
 
-Critical
+Complete game engine
 
 4
 	
 
-Simultaneous card selection
+Game
 	
 
-Critical
+PostgreSQL persistence and Alembic
 
 5
 	
 
-Battle resolution and scoring
+Game
 	
 
-Critical
+REST API
 
 6
 	
 
-FastAPI REST endpoints
+Game
 	
 
-Critical
+Local multiplayer
 
 7
 	
 
-PostgreSQL persistence
+Game
 	
 
-Critical
+WebSocket multiplayer
 
 8
-	
-
-Local multiplayer
-	
-
-High
-
-9
-	
-
-Online WebSocket multiplayer
-	
-
-High
-
-10
-	
-
-Authentication and player accounts
-	
-
-High
-
-11
 	
 
 Matchmaking
 	
 
-Medium
+Automatic player pairing
 
-12
+9
 	
 
-Redis-based multi-instance support
+Infrastructure
 	
 
-Medium
+Redis Pub/Sub and scaling
 
-13
+10
 	
 
-Monitoring and deployment
+All
 	
 
-Medium
+Integration and E2E tests
 
-14
+I would not introduce Celery, Kafka, RabbitMQ or Kubernetes at this stage.
+
+Redis Pub/Sub is sufficient for your initial real-time communication needs, provided you understand that it does not guarantee durable event delivery. For important events, use a PostgreSQL-backed outbox or another durable messaging mechanism.
+9. Final architectural decisions
+
+Here is what I would settle on before starting implementation:
+
+Concern
 	
 
-Rankings, statistics and replays
+Decision
+
+Architecture
 	
 
-Later
-Suggested milestones
+Microservices monorepo
 
-    Milestone 1 – Playable game engine
+Backend framework
+	
 
-    Implement everything without a database or web server.
+FastAPI
 
-    Success criteria: Two players can play ten rounds, draw cards, submit cards and calculate a winner.
+Data validation
+	
 
-    Milestone 2 – Local multiplayer
+Pydantic
 
-    Add FastAPI, PostgreSQL and a local game interface.
+ORM
+	
 
-    Success criteria: Two people can play on one device, with hidden card selections.
+SQLAlchemy 2.0
 
-    Milestone 3 – Online multiplayer
+Migrations
+	
 
-    Add player accounts, match creation, WebSockets and reconnection.
+Alembic
 
-    Success criteria: Two players on different devices can complete a match.
+Database driver
+	
 
-    Milestone 4 – Production architecture
+asyncpg
 
-    Add Redis, observability, concurrency protection and deployment automation.
+Database
+	
 
-    Success criteria: Multiple simultaneous matches work reliably, including across multiple server instances.
+PostgreSQL
 
-13. Important architectural decisions for the future
+Cache / messaging
+	
 
-There are five things I'd get right from the beginning:
+Redis
 
-    Server-authoritative gameplay: The client never decides who wins or how many points are awarded.
+Authentication
+	
 
-    Private player state: Players only receive their own hands and their own unrevealed selections.
+PyJWT
 
-    Deterministic game engine: Given the same inputs, the battle rules always produce the same result.
+Password hashing
+	
 
-    Persistent event history: Record important actions so matches can be reconstructed and investigated.
+pwdlib + Argon2
 
-    Transport independence: The same game engine supports local and online multiplayer.
+HTTP communication
+	
 
-One additional recommendation: store a version of the game rules with each match. If you change card power calculations or other rules later, old match replays should still be interpreted using the rules under which they were played.
-14. What I'd build first
+httpx
 
-I'd avoid implementing all the infrastructure at once.
+Logging
+	
 
-The first working version should contain:
-First development target
+structlog
 
-Playable Card Battle MVP
+Retries
+	
 
-    Card definitions
-    Individual player decks
-    Deck shuffling
-    Initial hand distribution
-    Automatic drawing per round
-    Card selection
-    Hidden simultaneous submissions
-    Battle resolution based on power
-    Score calculation
-    Match completion
-    Unit tests
-    FastAPI integration
+tenacity
 
-One remaining game-design detail: I assumed that each player has a 15-card deck, receives five initial cards, and then draws one card per round before selecting one to play. This leaves a five-card hand throughout a ten-round match, assuming no other card effects.
+Testing
+	
 
-I'd keep those values configurable rather than hardcoding them.
+pytest + pytest-asyncio
 
-My recommendation is to build the game engine and its tests first, then add PostgreSQL and FastAPI, and finally implement local and online clients. This gives you a working game early without sacrificing a clean architecture.
+Code quality
+	
+
+Ruff + mypy
+
+Deployment
+	
+
+Docker Compose
+
+Three particularly important recommendations:
+
+    Keep the Game Service completely authoritative. It owns card instances, player hands, rounds and battle resolution.
+
+    Keep the Card Service independent. It owns card definitions and configured decks, not active gameplay.
+
+    Keep the shared directory limited to contracts. Never share SQLAlchemy models, repositories or domain entities between services.
+
+One final consideration: your architecture supports both local and online multiplayer without needing separate game services. Local multiplayer simply creates a match with two local seats, while online multiplayer uses two authenticated player identities.
+
+This gives you independently deployable microservices without unnecessarily distributing the actual game engine.
